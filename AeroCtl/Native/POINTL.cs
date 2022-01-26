@@ -1,13 +1,12 @@
 ﻿using System.Runtime.InteropServices;
 
-namespace AeroCtl.Native
+namespace AeroCtl.Native;
+
+[StructLayout(LayoutKind.Sequential)]
+public struct POINTL
 {
-	[StructLayout(LayoutKind.Sequential)]
-	public struct POINTL
-	{
-		[MarshalAs(UnmanagedType.I4)]
-		public int x;
-		[MarshalAs(UnmanagedType.I4)]
-		public int y;
-	}
+	[MarshalAs(UnmanagedType.I4)]
+	public int x;
+	[MarshalAs(UnmanagedType.I4)]
+	public int y;
 }

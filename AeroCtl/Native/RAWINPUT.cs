@@ -1,23 +1,22 @@
 ﻿using System.Runtime.InteropServices;
 
-namespace AeroCtl.Native
+namespace AeroCtl.Native;
+
+[StructLayout(LayoutKind.Sequential)]
+public struct RAWINPUT
 {
-	[StructLayout(LayoutKind.Sequential)]
-	public struct RAWINPUT
+	[StructLayout(LayoutKind.Explicit)]
+	public struct Union
 	{
-		[StructLayout(LayoutKind.Explicit)]
-		public struct Union
-		{
-			[FieldOffset(0)]
-			public RAWMOUSE mouse;
-			[FieldOffset(0)]
-			public RAWKEYBOARD keyboard;
-			[FieldOffset(0)]
-			public RAWHID hid;
+		[FieldOffset(0)]
+		public RAWMOUSE mouse;
+		[FieldOffset(0)]
+		public RAWKEYBOARD keyboard;
+		[FieldOffset(0)]
+		public RAWHID hid;
 
-		}
-
-		public RAWINPUTHEADER header;
-		public Union data;
 	}
+
+	public RAWINPUTHEADER header;
+	public Union data;
 }

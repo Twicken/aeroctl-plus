@@ -1,10 +1,9 @@
-﻿namespace AeroCtl.Native
+﻿namespace AeroCtl.Native;
+
+public struct HIDD_ATTRIBUTES
 {
-	public struct HIDD_ATTRIBUTES
-	{
-		public int Size;
-		public ushort VendorID;
-		public ushort ProductID;
-		public short VersionNumber;
-	}
+	public int Size;
+	public ushort VendorID;
+	public ushort ProductID;
+	public short VersionNumber;
 }

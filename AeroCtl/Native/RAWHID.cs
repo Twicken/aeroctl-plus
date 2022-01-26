@@ -1,13 +1,12 @@
 ﻿using System;
 using System.Runtime.InteropServices;
 
-namespace AeroCtl.Native
+namespace AeroCtl.Native;
+
+[StructLayout(LayoutKind.Sequential)]
+public struct RAWHID
 {
-	[StructLayout(LayoutKind.Sequential)]
-	public struct RAWHID
-	{
-		public int dwSizeHid;
-		public int dwCount;
-		public IntPtr bRawData;
-	}
+	public int dwSizeHid;
+	public int dwCount;
+	public IntPtr bRawData;
 }

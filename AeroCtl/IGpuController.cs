@@ -1,12 +1,11 @@
 ﻿using System.Threading.Tasks;
 
-namespace AeroCtl
+namespace AeroCtl;
+
+/// <summary>
+/// GPU controller interface.
+/// </summary>
+public interface IGpuController
 {
-	/// <summary>
-	/// GPU controller interface.
-	/// </summary>
-	public interface IGpuController
-	{
-		ValueTask<double?> GetTemperatureAsync();
-	}
+	ValueTask<double?> GetTemperatureAsync();
 }

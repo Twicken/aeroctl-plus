@@ -7,295 +7,294 @@ using System.Management;
 using System.Reflection;
 using System.Threading.Tasks;
 
-namespace AeroCtl
+namespace AeroCtl;
+
+/// <summary>
+/// Wraps the Gigabyte WMI interface.
+/// </summary>
+public class AeroWmi : IDisposable
 {
-	/// <summary>
-	/// Wraps the Gigabyte WMI interface.
-	/// </summary>
-	public class AeroWmi : IDisposable
+	#region Fields
+
+	private readonly ManagementClass getClass;
+	private readonly ManagementClass setClass;
+	private readonly ManagementObject get;
+	private readonly ManagementObject set;
+
+	private bool initialized;
+
+	#endregion
+
+	#region Properties
+
+	private string baseBoard;
+	public string BaseBoard
 	{
-		#region Fields
-
-		private readonly ManagementClass getClass;
-		private readonly ManagementClass setClass;
-		private readonly ManagementObject get;
-		private readonly ManagementObject set;
-
-		private bool initialized;
-
-		#endregion
-
-		#region Properties
-
-		private string baseBoard;
-		public string BaseBoard
+		get
 		{
-			get
-			{
-				this.ensureInitialized();
-				return this.baseBoard;
-			}
+			this.ensureInitialized();
+			return this.baseBoard;
+		}
+	}
+
+	private string serialNumber;
+	public string SerialNumber
+	{
+		get
+		{
+			this.ensureInitialized();
+			return this.serialNumber;
+		}
+	}
+
+	private string sku;
+	public string Sku
+	{
+		get
+		{
+			this.ensureInitialized();
+			return this.sku;
+		}
+	}
+
+	private ImmutableArray<string> biosVersions;
+	public ImmutableArray<string> BiosVersions
+	{
+		get
+		{
+			this.ensureInitialized();
+			return this.biosVersions;
+		}
+	}
+
+	#endregion
+
+	public AeroWmi()
+	{
+		ManagementScope scope = new ManagementScope("root\\WMI", new ConnectionOptions
+		{
+			EnablePrivileges = true,
+			Impersonation = ImpersonationLevel.Impersonate
+		});
+
+		try
+		{
+			this.getClass = new ManagementClass(scope, new ManagementPath("GB_WMIACPI_Get"), null);
+			this.get = this.getClass.GetInstances().OfType<ManagementObject>().FirstOrDefault();
+		}
+		catch (ManagementException ex)
+		{
+			throw new InvalidOperationException("Failed to query GB_WMIACPI_Get. Your device is probably not supported.", ex);
 		}
 
-		private string serialNumber;
-		public string SerialNumber
+		if (this.get == null)
+			throw new InvalidOperationException("Failed to find instance for GB_WMIACPI_Get. Your device is probably not supported.");
+
+		try
 		{
-			get
-			{
-				this.ensureInitialized();
-				return this.serialNumber;
-			}
+			this.setClass = new ManagementClass(scope, new ManagementPath("GB_WMIACPI_Set"), null);
+			this.set = this.setClass.GetInstances().OfType<ManagementObject>().FirstOrDefault();
+		}
+		catch (ManagementException ex)
+		{
+			throw new InvalidOperationException("Failed to query GB_WMIACPI_Set. Your device is probably not supported.", ex);
 		}
 
-		private string sku;
-		public string Sku
+		if (this.set == null)
+			throw new InvalidOperationException("Failed to find instance for GB_WMIACPI_Set. Your device is probably not supported.");
+	}
+
+	private void ensureInitialized()
+	{
+		if (this.initialized)
+			return;
+
+		this.initialized = true;
+
+		ManagementObject win32BaseBoard = new ManagementObjectSearcher("root\\CIMV2", "SELECT * FROM Win32_BaseBoard")
+			.Get()
+			.OfType<ManagementObject>()
+			.FirstOrDefault();
+
+		ManagementObject win32Bios = new ManagementObjectSearcher("root\\CIMV2", "SELECT * FROM Win32_BIOS")
+			.Get()
+			.OfType<ManagementObject>()
+			.FirstOrDefault();
+
+		ManagementObject win32ComputerSystem = new ManagementObjectSearcher("root\\CIMV2", "SELECT * FROM Win32_ComputerSystem")
+			.Get()
+			.OfType<ManagementObject>()
+			.FirstOrDefault();
+
+		if (win32BaseBoard != null)
 		{
-			get
-			{
-				this.ensureInitialized();
-				return this.sku;
-			}
+			this.baseBoard = (string)win32BaseBoard["Product"];
 		}
 
-		private ImmutableArray<string> biosVersions;
-		public ImmutableArray<string> BiosVersions
+		if (win32Bios != null)
 		{
-			get
-			{
-				this.ensureInitialized();
-				return this.biosVersions;
-			}
+			this.serialNumber = (string)win32Bios["SerialNumber"];
+			this.biosVersions = ((string[])win32Bios["BIOSVersion"]).ToImmutableArray();
 		}
 
-		#endregion
-
-		public AeroWmi()
+		if (win32ComputerSystem != null)
 		{
-			ManagementScope scope = new ManagementScope("root\\WMI", new ConnectionOptions
-			{
-				EnablePrivileges = true,
-				Impersonation = ImpersonationLevel.Impersonate
-			});
+			this.sku = (string)win32ComputerSystem["SystemSKUNumber"];
+		}
+	}
+
+	/// <summary>
+	/// Invokes a WMI method.
+	/// </summary>
+	/// <param name="methodName"></param>
+	/// <param name="parameters"></param>
+	/// <returns></returns>
+	public ImmutableDictionary<string, object> Invoke(string methodName, params (string, object)[] parameters)
+	{
+		try
+		{
+			ManagementObject target = this.get;
+			MethodData m;
 
 			try
 			{
-				this.getClass = new ManagementClass(scope, new ManagementPath("GB_WMIACPI_Get"), null);
-				this.get = this.getClass.GetInstances().OfType<ManagementObject>().FirstOrDefault();
+				m = this.getClass.Methods[methodName];
 			}
-			catch (ManagementException ex)
+			catch (ManagementException ex) when (ex.ErrorCode == ManagementStatus.NotFound)
 			{
-				throw new InvalidOperationException("Failed to query GB_WMIACPI_Get. Your device is probably not supported.", ex);
-			}
-
-			if (this.get == null)
-				throw new InvalidOperationException("Failed to find instance for GB_WMIACPI_Get. Your device is probably not supported.");
-
-			try
-			{
-				this.setClass = new ManagementClass(scope, new ManagementPath("GB_WMIACPI_Set"), null);
-				this.set = this.setClass.GetInstances().OfType<ManagementObject>().FirstOrDefault();
-			}
-			catch (ManagementException ex)
-			{
-				throw new InvalidOperationException("Failed to query GB_WMIACPI_Set. Your device is probably not supported.", ex);
+				target = this.set;
+				m = this.setClass.Methods[methodName];
 			}
 
-			if (this.set == null)
-				throw new InvalidOperationException("Failed to find instance for GB_WMIACPI_Set. Your device is probably not supported.");
-		}
+			ManagementBaseObject inParams = m.InParameters;
 
-		private void ensureInitialized()
-		{
-			if (this.initialized)
-				return;
-
-			this.initialized = true;
-
-			ManagementObject win32BaseBoard = new ManagementObjectSearcher("root\\CIMV2", "SELECT * FROM Win32_BaseBoard")
-				.Get()
-				.OfType<ManagementObject>()
-				.FirstOrDefault();
-
-			ManagementObject win32Bios = new ManagementObjectSearcher("root\\CIMV2", "SELECT * FROM Win32_BIOS")
-				.Get()
-				.OfType<ManagementObject>()
-				.FirstOrDefault();
-
-			ManagementObject win32ComputerSystem = new ManagementObjectSearcher("root\\CIMV2", "SELECT * FROM Win32_ComputerSystem")
-				.Get()
-				.OfType<ManagementObject>()
-				.FirstOrDefault();
-
-			if (win32BaseBoard != null)
+			if (inParams != null)
 			{
-				this.baseBoard = (string)win32BaseBoard["Product"];
-			}
-
-			if (win32Bios != null)
-			{
-				this.serialNumber = (string)win32Bios["SerialNumber"];
-				this.biosVersions = ((string[])win32Bios["BIOSVersion"]).ToImmutableArray();
-			}
-
-			if (win32ComputerSystem != null)
-			{
-				this.sku = (string)win32ComputerSystem["SystemSKUNumber"];
-			}
-		}
-
-		/// <summary>
-		/// Invokes a WMI method.
-		/// </summary>
-		/// <param name="methodName"></param>
-		/// <param name="parameters"></param>
-		/// <returns></returns>
-		public ImmutableDictionary<string, object> Invoke(string methodName, params (string, object)[] parameters)
-		{
-			try
-			{
-				ManagementObject target = this.get;
-				MethodData m;
-
-				try
+				foreach ((string name, object value) in parameters)
 				{
-					m = this.getClass.Methods[methodName];
+					inParams[name] = value;
 				}
-				catch (ManagementException ex) when (ex.ErrorCode == ManagementStatus.NotFound)
+			}
+			else
+			{
+				if (parameters.Length != 0)
+					throw new TargetParameterCountException($"Method does not take any parameters, but {parameters.Length} were supplied.");
+			}
+
+			ManagementBaseObject outParams = target.InvokeMethod(methodName, inParams, null);
+			ImmutableDictionary<string, object> result = ImmutableDictionary<string, object>.Empty;
+
+			if (outParams != null)
+			{
+				foreach (var res in outParams.Properties)
 				{
-					target = this.set;
-					m = this.setClass.Methods[methodName];
+					result = result.Add(res.Name, res.Value);
 				}
+			}
 
-				ManagementBaseObject inParams = m.InParameters;
+			Debug.WriteLine($"{methodName}({string.Join(", ", parameters.Select(p => $"{p.Item1} = {p.Item2}"))}) = {string.Join(", ", result.Select(p => $"{p.Key} = {p.Value}"))}");
 
+			return result;
+		}
+		catch (ManagementException ex)
+		{
+			throw new ManagementException($"Failed to execute method '{methodName}': {ex.Message}", ex);
+		}
+	}
+
+	/// <summary>
+	/// Invokes a WMI method asynchronously.
+	/// </summary>
+	/// <param name="methodName"></param>
+	/// <param name="parameters"></param>
+	/// <returns></returns>
+	public Task<ImmutableDictionary<string, object>> InvokeAsync(string methodName, params (string, object)[] parameters)
+	{
+		return Task.Run(() => this.Invoke(methodName, parameters));
+	}
+
+	public T InvokeSet<T>(string methodName, T value)
+	{
+		try
+		{
+			ManagementBaseObject inParams = this.set.GetMethodParameters(methodName);
+			inParams["Data"] = value;
+			ManagementBaseObject outParams = this.set.InvokeMethod(methodName, inParams, null);
+
+			T res = default;
+			if (outParams != null)
+				res = (T)outParams["DataOut"];
+
+			Debug.WriteLine($"{methodName}({value}) = {res}");
+			return res;
+		}
+		catch (ManagementException ex)
+		{
+			throw new ManagementException($"Failed to execute setter method '{methodName}': {ex.Message}", ex);
+		}
+	}
+
+	public Task<T> InvokeSetAsync<T>(string methodName, T value)
+	{
+		return Task.Run(() => this.InvokeSet(methodName, value));
+	}
+
+	public T InvokeGet<T>(string methodName)
+	{
+		try
+		{
+			ManagementBaseObject inParams = this.getClass.GetMethodParameters(methodName);
+			if (methodName == "GetNvPowerConfig")
+			{
+				// Quirk
 				if (inParams != null)
 				{
-					foreach ((string name, object value) in parameters)
-					{
-						inParams[name] = value;
-					}
+					inParams["Index"] = null;
 				}
-				else
-				{
-					if (parameters.Length != 0)
-						throw new TargetParameterCountException($"Method does not take any parameters, but {parameters.Length} were supplied.");
-				}
-
-				ManagementBaseObject outParams = target.InvokeMethod(methodName, inParams, null);
-				ImmutableDictionary<string, object> result = ImmutableDictionary<string, object>.Empty;
-
-				if (outParams != null)
-				{
-					foreach (var res in outParams.Properties)
-					{
-						result = result.Add(res.Name, res.Value);
-					}
-				}
-
-				Debug.WriteLine($"{methodName}({string.Join(", ", parameters.Select(p => $"{p.Item1} = {p.Item2}"))}) = {string.Join(", ", result.Select(p => $"{p.Key} = {p.Value}"))}");
-
-				return result;
 			}
-			catch (ManagementException ex)
+
+			ManagementBaseObject outParams = this.get.InvokeMethod(methodName, inParams, null);
+			T res;
+			if (outParams == null)
 			{
-				throw new ManagementException($"Failed to execute method '{methodName}': {ex.Message}", ex);
+				res = default(T);
 			}
-		}
-
-		/// <summary>
-		/// Invokes a WMI method asynchronously.
-		/// </summary>
-		/// <param name="methodName"></param>
-		/// <param name="parameters"></param>
-		/// <returns></returns>
-		public Task<ImmutableDictionary<string, object>> InvokeAsync(string methodName, params (string, object)[] parameters)
-		{
-			return Task.Run(() => this.Invoke(methodName, parameters));
-		}
-
-		public T InvokeSet<T>(string methodName, T value)
-		{
-			try
+			else
 			{
-				ManagementBaseObject inParams = this.set.GetMethodParameters(methodName);
-				inParams["Data"] = value;
-				ManagementBaseObject outParams = this.set.InvokeMethod(methodName, inParams, null);
-
-				T res = default;
-				if (outParams != null)
-					res = (T)outParams["DataOut"];
-
-				Debug.WriteLine($"{methodName}({value}) = {res}");
-				return res;
-			}
-			catch (ManagementException ex)
-			{
-				throw new ManagementException($"Failed to execute setter method '{methodName}': {ex.Message}", ex);
-			}
-		}
-
-		public Task<T> InvokeSetAsync<T>(string methodName, T value)
-		{
-			return Task.Run(() => this.InvokeSet(methodName, value));
-		}
-
-		public T InvokeGet<T>(string methodName)
-		{
-			try
-			{
-				ManagementBaseObject inParams = this.getClass.GetMethodParameters(methodName);
-				if (methodName == "GetNvPowerConfig")
-				{
-					// Quirk
-					if (inParams != null)
-					{
-						inParams["Index"] = null;
-					}
-				}
-
-				ManagementBaseObject outParams = this.get.InvokeMethod(methodName, inParams, null);
-				T res;
-				if (outParams == null)
-				{
-					res = default(T);
-				}
-				else
-				{
-					res = (T)outParams["Data"];
-				}
-
-				Debug.WriteLine($"{methodName}() = {res}");
-				return res;
-			}
-			catch (ManagementException ex)
-			{
-				throw new ManagementException($"Failed to execute getter method '{methodName}': {ex.Message}", ex);
-			}
-		}
-
-		public bool HasMethod(string methodName)
-		{
-			foreach (var method in this.getClass.Methods)
-			{
-				if (method.Name == methodName)
-					return true;
+				res = (T)outParams["Data"];
 			}
 
-			return false;
+			Debug.WriteLine($"{methodName}() = {res}");
+			return res;
 		}
-
-		public Task<T> InvokeGetAsync<T>(string methodName)
+		catch (ManagementException ex)
 		{
-			return Task.Run(() => this.InvokeGet<T>(methodName));
+			throw new ManagementException($"Failed to execute getter method '{methodName}': {ex.Message}", ex);
 		}
+	}
 
-		public void Dispose()
+	public bool HasMethod(string methodName)
+	{
+		foreach (var method in this.getClass.Methods)
 		{
-			this.get?.Dispose();
-			this.getClass?.Dispose();
-
-			this.set?.Dispose();
-			this.setClass?.Dispose();
+			if (method.Name == methodName)
+				return true;
 		}
+
+		return false;
+	}
+
+	public Task<T> InvokeGetAsync<T>(string methodName)
+	{
+		return Task.Run(() => this.InvokeGet<T>(methodName));
+	}
+
+	public void Dispose()
+	{
+		this.get?.Dispose();
+		this.getClass?.Dispose();
+
+		this.set?.Dispose();
+		this.setClass?.Dispose();
 	}
 }

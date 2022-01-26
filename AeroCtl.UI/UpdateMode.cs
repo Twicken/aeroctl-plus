@@ -4,12 +4,11 @@ using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 
-namespace AeroCtl.UI
+namespace AeroCtl.UI;
+
+public enum UpdateMode
 {
-	public enum UpdateMode
-	{
-		Light,
-		Normal,
-		Full,
-	}
+	Light,
+	Normal,
+	Full,
 }

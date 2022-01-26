@@ -1,12 +1,11 @@
 ﻿using System.Threading.Tasks;
 
-namespace AeroCtl
+namespace AeroCtl;
+
+/// <summary>
+/// CPU controller interface.
+/// </summary>
+public interface ICpuController
 {
-	/// <summary>
-	/// CPU controller interface.
-	/// </summary>
-	public interface ICpuController
-	{
-		ValueTask<double> GetTemperatureAsync();
-	}
+	ValueTask<double> GetTemperatureAsync();
 }

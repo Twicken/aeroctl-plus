@@ -1,8 +1,7 @@
-﻿namespace AeroCtl
+﻿namespace AeroCtl;
+
+public enum LidStatus
 {
-	public enum LidStatus
-	{
-		Closed,
-		Open
-	}
+	Closed,
+	Open
 }

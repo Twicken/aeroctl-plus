@@ -1,15 +1,14 @@
-﻿namespace AeroCtl
+﻿namespace AeroCtl;
+
+public enum RgbEffectColor
 {
-	public enum RgbEffectColor
-	{
-		Black,
-		Red,
-		Green,
-		Yellow,
-		Blue,
-		Orange,
-		Purple,
-		White,
-		Random,
-	}
+	Black,
+	Red,
+	Green,
+	Yellow,
+	Blue,
+	Orange,
+	Purple,
+	White,
+	Random,
 }

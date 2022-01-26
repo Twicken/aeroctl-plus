@@ -1,8 +1,7 @@
-﻿namespace AeroCtl
+﻿namespace AeroCtl;
+
+public enum ChargePolicy
 {
-	public enum ChargePolicy
-	{
-		Full = 0,
-		CustomStop = 4,
-	}
+	Full = 0,
+	CustomStop = 4,
 }
