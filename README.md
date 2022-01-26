@@ -28,6 +28,7 @@ This program likely will not run on a clean Windows installation as it depends o
     * Install [.NET 5.0 Runtime](https://dotnet.microsoft.com/download/dotnet/5.0/runtime) if it isn't already.
 2. Quit CC/SM and disable its autostart (e.g. via Task Manager's Autostart tab)
 3. Download the latest binary release package (https://gitlab.com/wtwrp/aeroctl/-/releases)
+    * Alternatively, a development build can be downloaded from [here](https://f.0x.re/aeroctl/master/AeroCtl.UI.exe)
 4. Unpack the archive to your preferred directory.
 5. Run `AeroCtl.UI.exe` as administrator from the unpacked directory.
 6. (Optional) Use Windows' task scheduler to add a task to autostart aeroctl as administrator on logon.
