@@ -51,7 +51,8 @@ namespace AeroCtl
 				await this.wmi.InvokeSetAsync<byte>("SetFanSpeed", value ? (byte)1 : (byte)0);
 			}
 			catch (ManagementException) // Always thrown by design.
-			{ }
+			{
+			}
 		}
 
 		public async Task SetCurrentFanStep(byte value)
@@ -81,15 +82,23 @@ namespace AeroCtl
 				await this.wmi.InvokeSetAsync<byte>("SetSmartCool", value ? (byte)1 : (byte)0);
 			}
 			catch (ManagementException) // Always thrown by design.
-			{ }
+			{
+			}
 		}
 
 		#region IFanController
 
 		public async ValueTask<(int fan1, int fan2)> GetRpmAsync()
 		{
-			int rpm1 = reverse(await this.wmi.InvokeGetAsync<ushort>("getRpm1"));
-			int rpm2 = reverse(await this.wmi.InvokeGetAsync<ushort>("getRpm2"));
+			int rpm1 = 0, rpm2 = 0;
+			try
+			{
+				rpm1 = reverse(await this.wmi.InvokeGetAsync<ushort>("getRpm1"));
+				rpm2 = reverse(await this.wmi.InvokeGetAsync<ushort>("getRpm2"));
+			}
+			catch (ManagementException)
+			{
+			}
 
 			return (rpm1, rpm2);
 		}
