@@ -15,7 +15,7 @@ build:
   before_script:
     - 'choco install -y nuget.commandline'
     - 'choco install -y visualstudio2019buildtools'
-    - 'choco install -y dotnet-5.0-sdk'
+    - 'choco install -y dotnet-6.0-sdk'
     - 'dotnet nuget add source --name nuget.org https://api.nuget.org/v3/index.json'
   script:
     - 'dotnet publish .\AeroCtl.UI\ --configuration Release --runtime win-x64 --no-self-contained -o publish'
