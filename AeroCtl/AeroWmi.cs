@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Management;
 using System.Reflection;
+using System.Text;
 using System.Threading.Tasks;
 
 namespace AeroCtl;
@@ -70,7 +71,9 @@ public class AeroWmi : IDisposable
 	#endregion
 
 	public AeroWmi()
-	{
+    {
+        const string errorHint = "Either the Gigabyte WMI driver is missing (make sure Gigabyte Control Center is installed but not running) or your device model isn't supported.";
+
 		ManagementScope scope = new ManagementScope("root\\WMI", new ConnectionOptions
 		{
 			EnablePrivileges = true,
@@ -84,11 +87,20 @@ public class AeroWmi : IDisposable
 		}
 		catch (ManagementException ex)
 		{
-			throw new InvalidOperationException("Failed to query GB_WMIACPI_Get. Your device is probably not supported.", ex);
+			throw new InvalidOperationException(
+				new StringBuilder()
+					.AppendLine("Failed to query GB_WMIACPI_Get.")
+					.Append(errorHint)
+					.ToString(),
+				ex);
 		}
 
 		if (this.get == null)
-			throw new InvalidOperationException("Failed to find instance for GB_WMIACPI_Get. Your device is probably not supported.");
+			throw new InvalidOperationException(
+				new StringBuilder()
+					.AppendLine("Failed to find instance for GB_WMIACPI_Get.")
+					.Append(errorHint)
+					.ToString());
 
 		try
 		{
@@ -97,11 +109,20 @@ public class AeroWmi : IDisposable
 		}
 		catch (ManagementException ex)
 		{
-			throw new InvalidOperationException("Failed to query GB_WMIACPI_Set. Your device is probably not supported.", ex);
+			throw new InvalidOperationException(
+				new StringBuilder()
+					.AppendLine("Failed to query GB_WMIACPI_Set.")
+					.Append(errorHint)
+					.ToString(),
+				ex);
 		}
 
 		if (this.set == null)
-			throw new InvalidOperationException("Failed to find instance for GB_WMIACPI_Set. Your device is probably not supported.");
+			throw new InvalidOperationException(
+				new StringBuilder()
+					.AppendLine("Failed to find instance for GB_WMIACPI_Set.")
+					.Append(errorHint)
+					.ToString());
 	}
 
 	private void ensureInitialized()
