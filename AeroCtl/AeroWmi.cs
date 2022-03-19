@@ -71,8 +71,8 @@ public class AeroWmi : IDisposable
 	#endregion
 
 	public AeroWmi()
-    {
-        const string errorHint = "Either the Gigabyte WMI driver is missing (make sure Gigabyte Control Center is installed but not running) or your device model isn't supported.";
+	{
+		const string errorHint = "Either the Gigabyte WMI driver is missing (make sure Gigabyte Control Center is installed but not running) or your device model isn't supported.";
 
 		ManagementScope scope = new ManagementScope("root\\WMI", new ConnectionOptions
 		{
