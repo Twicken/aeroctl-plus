@@ -43,6 +43,7 @@ public class AeroController : INotifyPropertyChanged
 	#region StartMinimized
 
 	private bool startMinimized;
+
 	public bool StartMinimized
 	{
 		get => this.startMinimized;
@@ -64,6 +65,7 @@ public class AeroController : INotifyPropertyChanged
 	#region BaseBoard
 
 	private string baseBoard;
+
 	public string BaseBoard
 	{
 		get => this.baseBoard;
@@ -79,6 +81,7 @@ public class AeroController : INotifyPropertyChanged
 	#region Sku
 
 	private string sku;
+
 	public string Sku
 	{
 		get => this.sku;
@@ -94,6 +97,7 @@ public class AeroController : INotifyPropertyChanged
 	#region BiosVersion
 
 	private string biosVersion;
+
 	public string BiosVersion
 	{
 		get => this.biosVersion;
@@ -109,6 +113,7 @@ public class AeroController : INotifyPropertyChanged
 	#region SerialNumber
 
 	private string serialNumber;
+
 	public string SerialNumber
 	{
 		get => this.serialNumber;
@@ -124,6 +129,7 @@ public class AeroController : INotifyPropertyChanged
 	#region KeyboardFWVersion
 
 	private Version keyboardFWVersion;
+
 	public Version KeyboardFWVersion
 	{
 		get => this.keyboardFWVersion;
@@ -139,6 +145,7 @@ public class AeroController : INotifyPropertyChanged
 	#region CpuTemperature
 
 	private double cpuTemperature;
+
 	public double CpuTemperature
 	{
 		get => this.cpuTemperature;
@@ -154,6 +161,7 @@ public class AeroController : INotifyPropertyChanged
 	#region GpuTemperature
 
 	private double gpuTemperature;
+
 	public double GpuTemperature
 	{
 		get => this.gpuTemperature;
@@ -169,6 +177,7 @@ public class AeroController : INotifyPropertyChanged
 	#region FanRpm1
 
 	private int fanRpm1;
+
 	public int FanRpm1
 	{
 		get => this.fanRpm1;
@@ -184,6 +193,7 @@ public class AeroController : INotifyPropertyChanged
 	#region FanRpm2
 
 	private int fanRpm2;
+
 	public int FanRpm2
 	{
 		get => this.fanRpm2;
@@ -199,6 +209,7 @@ public class AeroController : INotifyPropertyChanged
 	#region FanPwm
 
 	private double fanPwm;
+
 	public double FanPwm
 	{
 		get => this.fanPwm;
@@ -214,6 +225,7 @@ public class AeroController : INotifyPropertyChanged
 	#region DisplayBrightness
 
 	private int displayBrightness;
+
 	public int DisplayBrightness
 	{
 		get => (int)this.displayBrightness;
@@ -232,6 +244,7 @@ public class AeroController : INotifyPropertyChanged
 	#region WifiEnabled
 
 	private bool? wifiEnabled;
+
 	public bool? WifiEnabled
 	{
 		get => this.wifiEnabled;
@@ -250,6 +263,7 @@ public class AeroController : INotifyPropertyChanged
 	#region CameraEnabled
 
 	private bool? cameraEnabled;
+
 	public bool? CameraEnabled
 	{
 		get => this.cameraEnabled;
@@ -281,6 +295,7 @@ public class AeroController : INotifyPropertyChanged
 				this.updates.Enqueue(() => this.Aero.Bluetooth.SetEnabledAsync(value));
 		}
 	}
+
 	#endregion
 
 	#region PowerLineStatus
@@ -345,6 +360,7 @@ public class AeroController : INotifyPropertyChanged
 	#region BatteryCycles
 
 	private int batteryCycles;
+
 	public int BatteryCycles
 	{
 		get => this.batteryCycles;
@@ -361,6 +377,7 @@ public class AeroController : INotifyPropertyChanged
 	#region BatteryChargePercent
 
 	private int batteryChargePercent;
+
 	public int BatteryChargePercent
 	{
 		get => this.batteryChargePercent;
@@ -377,6 +394,7 @@ public class AeroController : INotifyPropertyChanged
 	#region BatteryCharge
 
 	private double batteryCharge;
+
 	public double BatteryCharge
 	{
 		get => this.batteryCharge;
@@ -393,6 +411,7 @@ public class AeroController : INotifyPropertyChanged
 	#region BatteryChargeRate
 
 	private double batteryChargeRate;
+
 	public double BatteryChargeRate
 	{
 		get => this.batteryChargeRate;
@@ -409,6 +428,7 @@ public class AeroController : INotifyPropertyChanged
 	#region BatteryDischargeRate
 
 	private double batteryDischargeRate;
+
 	public double BatteryDischargeRate
 	{
 		get => this.batteryDischargeRate;
@@ -425,6 +445,7 @@ public class AeroController : INotifyPropertyChanged
 	#region BatteryVoltage
 
 	private double batteryVoltage;
+
 	public double BatteryVoltage
 	{
 		get => this.batteryVoltage;
@@ -441,6 +462,7 @@ public class AeroController : INotifyPropertyChanged
 	#region BatteryHealth
 
 	private int? batteryHealth;
+
 	public int? BatteryHealth
 	{
 		get => this.batteryHealth;
@@ -456,6 +478,7 @@ public class AeroController : INotifyPropertyChanged
 	#region SmartCharge
 
 	private bool smartCharge;
+
 	public bool SmartCharge
 	{
 		get => this.smartCharge;
@@ -474,6 +497,7 @@ public class AeroController : INotifyPropertyChanged
 	#region ChargeStopEnabled
 
 	private bool chargeStopEnabled;
+
 	public bool ChargeStopEnabled
 	{
 		get => this.chargeStopEnabled;
@@ -498,6 +522,7 @@ public class AeroController : INotifyPropertyChanged
 	#region ChargeStop
 
 	private int chargeStop;
+
 	public int ChargeStop
 	{
 		get => this.chargeStop;
@@ -522,6 +547,7 @@ public class AeroController : INotifyPropertyChanged
 	#region FanProfileInvalid
 
 	private bool fanProfileInvalid;
+
 	public bool FanProfileInvalid
 	{
 		get => this.fanProfileInvalid;
@@ -537,6 +563,7 @@ public class AeroController : INotifyPropertyChanged
 	#region FanProfile
 
 	private FanProfile fanProfile;
+
 	public FanProfile FanProfile
 	{
 		get => this.fanProfile;
@@ -560,6 +587,7 @@ public class AeroController : INotifyPropertyChanged
 	#region FanException
 
 	private Exception fanException;
+
 	public Exception FanException
 	{
 		get => this.fanException;
@@ -575,6 +603,7 @@ public class AeroController : INotifyPropertyChanged
 	#region FanProfileAlt
 
 	private FanProfile fanProfileAlt;
+
 	public FanProfile FanProfileAlt
 	{
 		get => this.fanProfileAlt;
@@ -596,6 +625,7 @@ public class AeroController : INotifyPropertyChanged
 	#region FixedFanSpeed
 
 	private double fixedFanSpeed = 0.25;
+
 	public double FixedFanSpeed
 	{
 		get => this.fixedFanSpeed;
@@ -619,6 +649,7 @@ public class AeroController : INotifyPropertyChanged
 	#region AutoFanAdjust
 
 	private double autoFanAdjust = 0.25;
+
 	public double AutoFanAdjust
 	{
 		get => this.autoFanAdjust;
@@ -642,6 +673,7 @@ public class AeroController : INotifyPropertyChanged
 	#region SoftwareFanConfig
 
 	private FanConfig softwareFanConfig;
+
 	public FanConfig SoftwareFanConfig
 	{
 		get => this.softwareFanConfig;
@@ -665,6 +697,7 @@ public class AeroController : INotifyPropertyChanged
 	#region GpuConfigAvailable
 
 	private bool gpuConfigAvailable;
+
 	public bool GpuConfigAvailable
 	{
 		get => this.gpuConfigAvailable;
@@ -681,6 +714,7 @@ public class AeroController : INotifyPropertyChanged
 
 	private bool gpuAiBoost;
 	private bool gpuAiBoostSupported;
+
 	public bool GpuAiBoost
 	{
 		get => this.gpuAiBoost;
@@ -710,6 +744,7 @@ public class AeroController : INotifyPropertyChanged
 
 	private bool gpuDynamicBoost;
 	private bool gpuDynamicBoostSupported;
+
 	public bool GpuDynamicBoost
 	{
 		get => this.gpuDynamicBoost;
@@ -739,6 +774,7 @@ public class AeroController : INotifyPropertyChanged
 
 	private bool gpuPowerConfig;
 	private bool gpuPowerConfigSupported;
+
 	public bool GpuPowerConfig
 	{
 		get => this.gpuPowerConfig;
@@ -768,6 +804,7 @@ public class AeroController : INotifyPropertyChanged
 
 	private bool gpuThermalTarget;
 	private bool gpuThermalTargetSupported;
+
 	public bool GpuThermalTarget
 	{
 		get => this.gpuThermalTarget;
@@ -816,10 +853,13 @@ public class AeroController : INotifyPropertyChanged
 	public uint? DisplayFrequency
 	{
 		get => this.displayFrequency;
-		private set
+		set
 		{
 			this.displayFrequency = value;
 			this.OnPropertyChanged();
+
+			if (!this.updating.Value && value.HasValue)
+				this.updates.Enqueue(() => Task.Run(() => { this.Aero.Display.SetIntegratedDisplayFrequency(value.Value); }));
 		}
 	}
 
@@ -844,16 +884,11 @@ public class AeroController : INotifyPropertyChanged
 	{
 		get
 		{
-			List<uint> frequencies = new List<uint>((this.DisplayFrequencies?.Count ?? 0) + 1);
-
-			frequencies.Add(0);
+			List<uint> frequencies = new((this.DisplayFrequencies?.Count ?? 0) + 1) { 0 };
 
 			if (this.DisplayFrequencies != null)
 			{
-				foreach (uint freq in this.DisplayFrequencies)
-				{
-					frequencies.Add(freq);
-				}
+				frequencies.AddRange(this.DisplayFrequencies);
 			}
 
 			return frequencies;
@@ -1101,6 +1136,7 @@ public class AeroController : INotifyPropertyChanged
 	}
 
 	public event PropertyChangedEventHandler PropertyChanged;
+
 	protected void OnPropertyChanged([CallerMemberName] string propertyName = null)
 	{
 		this.PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
@@ -1139,7 +1175,7 @@ public class AeroController : INotifyPropertyChanged
 
 		public ValueTask<double> GetTemperatureAsync(CancellationToken cancellationToken)
 		{
-			return new(Math.Max(this.controller.CpuTemperature, this.controller.GpuTemperature));
+			return new ValueTask<double>(Math.Max(this.controller.CpuTemperature, this.controller.GpuTemperature));
 		}
 
 		public async ValueTask SetSpeedAsync(double speed, CancellationToken cancellationToken)

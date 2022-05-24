@@ -65,7 +65,7 @@ public partial class MainWindow : Window
 	private void onEditSwCurveClicked(object sender, RoutedEventArgs e)
 	{
 		FanConfig cfg = new FanConfig(this.Controller.SoftwareFanConfig);
-		List<FanPoint> curve = new List<FanPoint>(cfg.Curve);
+		List<FanPoint> curve = new(cfg.Curve);
 		FanCurveEditor editor = new FanCurveEditor(curve, FanCurveKind.Linear);
 		editor.CurveApplied += (s, e2) =>
 		{
