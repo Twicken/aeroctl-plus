@@ -4,19 +4,14 @@ stages:
 
 variables:
   GIT_SUBMODULE_STRATEGY: recursive
-  S3CFG: $S3CFG
+  S3_URL: $S3_URL
+  S3_ACCESS_KEY: $S3_ACCESS_KEY
+  S3_SECRET_KEY: $S3_SECRET_KEY
 
 build:
-  tags:
-    - shared-windows
-    - windows
-    - windows-1809
   stage: build
-  before_script:
-    - 'choco install -y nuget.commandline'
-    - 'choco install -y visualstudio2019buildtools'
-    - 'choco install -y dotnet-6.0-sdk'
-    - 'dotnet nuget add source --name nuget.org https://api.nuget.org/v3/index.json'
+  image: registry.gitlab.com/wtwrp/aeroctl/buildenv:latest
+  tags: [ "winserver2022" ]
   script:
     - 'dotnet publish .\AeroCtl.UI\ --configuration Release --runtime win-x64 --no-self-contained -o publish'
   artifacts:
@@ -24,13 +19,11 @@ build:
      - .\publish
     expire_in: 30 days
 
-upload_s3:
-  image: ubuntu
-  stage: deploy
-  dependencies:
-    - build
+publish-client:
+  stage: publish
+  image: registry.gitlab.com/wtwrp/aeroctl/buildenv:latest
+  tags: [ "winserver2022" ]
   before_script:
-    - 'apt-get update && apt-get install -y s3cmd ca-certificates'
+    - mc alias set f0x $S3_URL $S3_ACCESS_KEY $S3_SECRET_KEY
   script:
-    - 'echo $S3CFG | base64 -d > $HOME/.s3cfg'
-    - 's3cmd put publish/AeroCtl.UI.exe s3://aeroctl/$CI_COMMIT_REF_NAME/AeroCtl.UI.exe'
+    - mc cp "publish/AeroCtl.UI.exe" "f0x/aeroctl/$CI_COMMIT_REF_NAME"
