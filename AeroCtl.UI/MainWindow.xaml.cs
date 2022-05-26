@@ -86,7 +86,7 @@ public partial class MainWindow : Window
 
 	private async void onResetKeyboardClicked(object sender, RoutedEventArgs e)
 	{
-		var messageBoxResult = MessageBox.Show(
+		MessageBoxResult messageBoxResult = MessageBox.Show(
 			"This will reset all keyboard settings (e.g. RGB LED colors). Are you sure?",
 			"Reset keyboard",
 			MessageBoxButton.YesNo,

@@ -18,23 +18,12 @@
 	</PropertyGroup>
 
 	<ItemGroup>
-		<ProjectReference Include="..\AeroCtl\AeroCtl.csproj"/>
+		<ProjectReference Include="..\AeroCtl\AeroCtl.csproj" />
 	</ItemGroup>
 
 	<ItemGroup>
-		<None Remove="Main.ico"/>
-		<EmbeddedResource Include="Main.ico"/>
-		<PackageReference Include="GitInfo" Version="2.2.0"/>
-		<PackageReference Include="System.Json" Version="4.7.1"/>
-
-		<Compile Update="Properties\Settings.Designer.cs">
-			<DesignTimeSharedInput>True</DesignTimeSharedInput>
-			<AutoGen>True</AutoGen>
-			<DependentUpon>Settings.settings</DependentUpon>
-		</Compile>
-		<None Update="Properties\Settings.settings">
-			<Generator>SettingsSingleFileGenerator</Generator>
-			<LastGenOutput>Settings.Designer.cs</LastGenOutput>
-		</None>
+		<None Remove="Main.ico" />
+		<EmbeddedResource Include="Main.ico" />
+		<PackageReference Include="GitInfo" Version="2.2.0" />
 	</ItemGroup>
 </Project>

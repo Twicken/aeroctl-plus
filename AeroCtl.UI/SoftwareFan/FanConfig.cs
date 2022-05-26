@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Json;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Text.Json.Serialization;
 
 namespace AeroCtl.UI.SoftwareFan;
 
@@ -84,6 +85,7 @@ public class FanConfig : INotifyPropertyChanged
 		}
 	}
 
+	[JsonIgnore]
 	public bool IsValid
 	{
 		get
@@ -91,7 +93,7 @@ public class FanConfig : INotifyPropertyChanged
 			if (this.Curve.IsDefaultOrEmpty)
 				return false;
 
-			if (this.Curve.Any(p => p.FanSpeed < 0.0 || p.FanSpeed > 1.0))
+			if (this.Curve.Any(p => p.FanSpeed is < 0.0 or > 1.0))
 				return false;
 
 			if (this.RampDownSpeed <= 0.0)
@@ -149,7 +151,7 @@ public class FanConfig : INotifyPropertyChanged
 
 	public static FanConfig FromJson(JsonObject obj)
 	{
-		var curve = ImmutableArray.CreateBuilder<FanPoint>();
+		ImmutableArray<FanPoint>.Builder curve = ImmutableArray.CreateBuilder<FanPoint>();
 
 		foreach (JsonObject p in ((JsonArray)obj["curve"]).OfType<JsonObject>())
 		{

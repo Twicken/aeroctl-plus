@@ -17,7 +17,7 @@ namespace AeroCtl.UI;
 /// <summary>
 /// Interaction logic for App.xaml
 /// </summary>
-public partial class App : Application
+public partial class App
 {
 	private const int notificationTimeout = 3000;
 
@@ -174,7 +174,8 @@ public partial class App : Application
 			await this.updateTask;
 		}
 		catch (OperationCanceledException)
-		{ }
+		{
+		}
 		finally
 		{
 			lock (this.windowLock)
@@ -198,7 +199,6 @@ public partial class App : Application
 
 			// Close aero.
 			this.aero.Dispose();
-
 		}
 	}
 
@@ -216,7 +216,7 @@ public partial class App : Application
 		await Task.Yield();
 		try
 		{
-			for (; ; )
+			for (;;)
 			{
 				UpdateMode mode = UpdateMode.Light;
 

@@ -81,7 +81,6 @@ public partial class FanCurveEditor : Window
 			text.SetBinding(TextBlock.TextProperty, $"GridPoints[{i}].Temperature");
 			text.SetBinding(Canvas.LeftProperty, $"GridPoints[{i}].X");
 			Canvas.SetBottom(text, 0.0);
-
 		}
 
 		#endregion
@@ -119,7 +118,7 @@ public partial class FanCurveEditor : Window
 			Ellipse ellipse = new Ellipse
 			{
 				Focusable = true,
-				Style = (Style) this.Resources["EllipseStyle"],
+				Style = (Style)this.Resources["EllipseStyle"],
 				Tag = i
 			};
 
@@ -311,14 +310,14 @@ public partial class FanCurveEditor : Window
 		}
 		else
 		{
-			if (Keyboard.FocusedElement is Ellipse ellipse && ellipse.Tag is int index)
+			if (Keyboard.FocusedElement is Ellipse { Tag: int index })
 			{
 				FanPoint p1;
 				FanPoint p2;
 				if (index == this.Curve.Count - 1)
 				{
-					p1 = this.Curve[this.Curve.Count - 1];
-					p2 = this.Curve[this.Curve.Count - 2];
+					p1 = this.Curve[^1];
+					p2 = this.Curve[^2];
 					insertIndex = this.Curve.Count - 1;
 				}
 				else
@@ -332,9 +331,13 @@ public partial class FanCurveEditor : Window
 			}
 			else
 			{
-				FanPoint p = this.Curve[this.Curve.Count - 1];
-				this.Curve.Add(new FanPoint(p.Temperature, Math.Max(0.0, p.FanSpeed - 0.1)));
+				FanPoint p1;
+				FanPoint p2;
+				p1 = this.Curve[^1];
+				p2 = this.Curve[^2];
 				insertIndex = this.Curve.Count - 1;
+
+				this.Curve.Insert(insertIndex, new FanPoint(0.5 * (p1.Temperature + p2.Temperature), 0.5 * (p1.FanSpeed + p2.FanSpeed)));
 			}
 		}
 
@@ -415,6 +418,7 @@ public partial class FanCurveEditor : Window
 		}
 
 		public event PropertyChangedEventHandler PropertyChanged;
+
 		protected virtual void OnPropertyChanged(string propertyName = null)
 		{
 			this.PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));

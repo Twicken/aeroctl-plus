@@ -351,8 +351,9 @@
 
 							<RadioButton Grid.Row="3" Grid.Column="0"
 							             IsChecked="{Binding Path=Controller.FanProfile, Converter={StaticResource EnumConv}, ConverterParameter={x:Static local:FanProfile.Custom}}"
-							             DockPanel.Dock="Left" Name="fanProfileCustom">
-								Custom
+							             DockPanel.Dock="Left" Name="fanProfileCustom"
+							             ToolTip="A rather limited hardware/firmware-controlled customizable fan curve. Only supports exactly 15 steps with no interpolation between them. Consider using the software-controlled custom fan instead.">
+								Custom (hardware)
 							</RadioButton>
 							<Button Grid.Row="3" Grid.Column="1" Width="90" Height="23" HorizontalAlignment="Left"
 							        IsEnabled="{Binding ElementName=fanProfileCustom, Path=IsChecked}" Click="onEditHwCurveClicked">
@@ -361,8 +362,9 @@
 
 							<RadioButton Grid.Row="4" Grid.Column="0"
 							             IsChecked="{Binding Path=Controller.FanProfile, Converter={StaticResource EnumConv}, ConverterParameter={x:Static local:FanProfile.Software}}"
-							             DockPanel.Dock="Left" Name="fanProfileSoftware">
-								Software
+							             DockPanel.Dock="Left" Name="fanProfileSoftware"
+							             ToolTip="AeroCtl-controlled fan curve that uses the 'Fixed' fan setting under the hood. Completely customizable curve with interpolation and some additional settings. Only works when AeroCtl is running, though.">
+								Custom (software)
 							</RadioButton>
 							<StackPanel Grid.Row="4" Grid.Column="1" Orientation="Horizontal" IsEnabled="{Binding ElementName=fanProfileSoftware, Path=IsChecked}">
 								<Button Width="90" Height="23" HorizontalAlignment="Left" Click="onEditSwCurveClicked" Margin="0 0 2 0">Edit Curve</Button>

@@ -12,7 +12,6 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using AeroCtl.UI.Properties;
 using AeroCtl.UI.SoftwareFan;
 
 namespace AeroCtl.UI;
@@ -54,8 +53,8 @@ public class AeroController : INotifyPropertyChanged
 
 			if (!this.loading)
 			{
-				Settings.Default.StartMinimized = value;
-				Settings.Default.Save();
+				AeroSettings.Default.StartMinimized = value;
+				AeroSettings.Save();
 			}
 		}
 	}
@@ -511,8 +510,8 @@ public class AeroController : INotifyPropertyChanged
 
 			if (!this.loading && !this.updating.Value)
 			{
-				Settings.Default.ChargeStop = this.ChargeStopEnabled ? this.ChargeStop : -1;
-				Settings.Default.Save();
+				AeroSettings.Default.ChargeStop = this.ChargeStopEnabled ? this.ChargeStop : -1;
+				AeroSettings.Save();
 			}
 		}
 	}
@@ -536,8 +535,8 @@ public class AeroController : INotifyPropertyChanged
 
 			if (!this.loading && !this.updating.Value)
 			{
-				Settings.Default.ChargeStop = this.ChargeStopEnabled ? this.ChargeStop : -1;
-				Settings.Default.Save();
+				AeroSettings.Default.ChargeStop = this.ChargeStopEnabled ? this.ChargeStop : -1;
+				AeroSettings.Save();
 			}
 		}
 	}
@@ -576,8 +575,8 @@ public class AeroController : INotifyPropertyChanged
 
 			if (!this.loading)
 			{
-				Settings.Default.FanProfile = (int)value;
-				Settings.Default.Save();
+				AeroSettings.Default.FanProfile = (int)value;
+				AeroSettings.Save();
 			}
 		}
 	}
@@ -614,8 +613,8 @@ public class AeroController : INotifyPropertyChanged
 
 			if (!this.loading)
 			{
-				Settings.Default.FanProfileAlt = (int)value;
-				Settings.Default.Save();
+				AeroSettings.Default.FanProfileAlt = (int)value;
+				AeroSettings.Save();
 			}
 		}
 	}
@@ -638,8 +637,8 @@ public class AeroController : INotifyPropertyChanged
 
 			if (!this.loading)
 			{
-				Settings.Default.FixedFanSpeed = value;
-				Settings.Default.Save();
+				AeroSettings.Default.FixedFanSpeed = value;
+				AeroSettings.Save();
 			}
 		}
 	}
@@ -662,8 +661,8 @@ public class AeroController : INotifyPropertyChanged
 
 			if (!this.loading)
 			{
-				Settings.Default.AutoFanAdjust = value;
-				Settings.Default.Save();
+				AeroSettings.Default.AutoFanAdjust = value;
+				AeroSettings.Save();
 			}
 		}
 	}
@@ -686,8 +685,8 @@ public class AeroController : INotifyPropertyChanged
 
 			if (!this.loading)
 			{
-				Settings.Default.SoftwareFanConfig = new StringCollection() { value.ToJson().ToString() };
-				Settings.Default.Save();
+				AeroSettings.Default.SoftwareFanConfig = value;
+				AeroSettings.Save();
 			}
 		}
 	}
@@ -911,8 +910,8 @@ public class AeroController : INotifyPropertyChanged
 
 			if (!this.loading)
 			{
-				Settings.Default.DisplayFrequencyAc = value;
-				Settings.Default.Save();
+				AeroSettings.Default.DisplayFrequencyAc = value;
+				AeroSettings.Save();
 			}
 		}
 	}
@@ -933,8 +932,8 @@ public class AeroController : INotifyPropertyChanged
 
 			if (!this.loading)
 			{
-				Settings.Default.DisplayFrequencyDc = value;
-				Settings.Default.Save();
+				AeroSettings.Default.DisplayFrequencyDc = value;
+				AeroSettings.Save();
 			}
 		}
 	}
@@ -959,7 +958,7 @@ public class AeroController : INotifyPropertyChanged
 		this.loading = true;
 		try
 		{
-			Settings s = Settings.Default;
+			AeroSettings s = AeroSettings.Default;
 			this.StartMinimized = s.StartMinimized;
 			this.FanProfile = (FanProfile)s.FanProfile;
 			this.FanProfileAlt = (FanProfile)s.FanProfileAlt;
@@ -969,10 +968,7 @@ public class AeroController : INotifyPropertyChanged
 			this.DisplayFrequencyDc = s.DisplayFrequencyDc;
 			this.ChargeStopEnabled = s.ChargeStop >= 0;
 			this.ChargeStop = s.ChargeStop >= 0 ? s.ChargeStop : 97;
-
-			this.SoftwareFanConfig = new FanConfig();
-			if (s.SoftwareFanConfig != null && s.SoftwareFanConfig.Count > 0)
-				this.SoftwareFanConfig = FanConfig.FromJson((JsonObject)JsonValue.Parse(s.SoftwareFanConfig[0]));
+			this.SoftwareFanConfig = s.SoftwareFanConfig ?? new FanConfig();
 		}
 		finally
 		{
@@ -1024,7 +1020,7 @@ public class AeroController : INotifyPropertyChanged
 
 	public async Task UpdateAsync(UpdateMode mode)
 	{
-		while (this.updates.TryDequeue(out var updateFunc))
+		while (this.updates.TryDequeue(out Func<Task> updateFunc))
 			await updateFunc();
 
 		Debug.Assert(!this.updating.Value);
@@ -1069,10 +1065,10 @@ public class AeroController : INotifyPropertyChanged
 					this.GpuDynamicBoostSupported = newGpu.DynamicBoostSupported;
 					this.GpuThermalTargetSupported = newGpu.ThermalTargetSupported;
 
-					this.GpuAiBoost = this.GpuAiBoostSupported ? await newGpu.GetAiBoostEnabledAsync() : false;
-					this.GpuPowerConfig = this.GpuPowerConfigSupported ? await newGpu.GetPowerConfigAsync() : false;
-					this.GpuDynamicBoost = this.GpuDynamicBoostSupported ? await newGpu.GetDynamicBoostAsync() : false;
-					this.GpuThermalTarget = this.GpuThermalTargetSupported ? await newGpu.GetThermalTargetEnabledAsync() : false;
+					this.GpuAiBoost = this.GpuAiBoostSupported && await newGpu.GetAiBoostEnabledAsync();
+					this.GpuPowerConfig = this.GpuPowerConfigSupported && await newGpu.GetPowerConfigAsync();
+					this.GpuDynamicBoost = this.GpuDynamicBoostSupported && await newGpu.GetDynamicBoostAsync();
+					this.GpuThermalTarget = this.GpuThermalTargetSupported && await newGpu.GetThermalTargetEnabledAsync();
 				}
 
 				(this.FanRpm1, this.FanRpm2) = await this.Aero.Fans.GetRpmAsync();

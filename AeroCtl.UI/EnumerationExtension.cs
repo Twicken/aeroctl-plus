@@ -20,7 +20,7 @@ public class EnumerationExtension : MarkupExtension
 			if (this.enumType == value)
 				return;
 
-			var enumType = Nullable.GetUnderlyingType(value) ?? value;
+			Type enumType = Nullable.GetUnderlyingType(value) ?? value;
 
 			if (enumType.IsEnum == false)
 				throw new ArgumentException("Type must be an Enum.");
@@ -36,11 +36,12 @@ public class EnumerationExtension : MarkupExtension
 
 	public override object ProvideValue(IServiceProvider serviceProvider)
 	{
-		var enumValues = Enum.GetValues(EnumType);
+		Array enumValues = Enum.GetValues(EnumType);
 
 		return (
 			from object enumValue in enumValues
-			select new EnumerationMember{
+			select new EnumerationMember
+			{
 				Value = enumValue,
 				Description = GetDescription(enumValue)
 			}).ToArray();
