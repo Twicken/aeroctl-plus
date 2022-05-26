@@ -26,4 +26,4 @@ publish:
   before_script:
     - mc alias set f0x $S3_URL $S3_ACCESS_KEY $S3_SECRET_KEY
   script:
-    - mc mirror --overwrite "publish" "f0x/aeroctl/$CI_COMMIT_REF_NAME"
+    - mc cp "publish/AeroCtl.UI.exe" "f0x/aeroctl/$CI_COMMIT_REF_NAME/AeroCtl.UI.exe"
