@@ -1,6 +1,6 @@
 stages:
  - build
- - deploy
+ - publish
 
 variables:
   GIT_SUBMODULE_STRATEGY: recursive
