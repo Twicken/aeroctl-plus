@@ -19,7 +19,7 @@ build:
      - .\publish
     expire_in: 30 days
 
-publish-client:
+publish:
   stage: publish
   image: registry.gitlab.com/wtwrp/aeroctl/buildenv:latest
   tags: [ "winserver2022" ]
