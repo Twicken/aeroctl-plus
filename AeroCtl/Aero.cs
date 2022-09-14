@@ -1,8 +1,7 @@
-using System;
+﻿using System;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Threading.Tasks;
-using AeroCtl.Native;
 using ManagedNativeWifi;
 
 namespace AeroCtl;
@@ -18,11 +17,11 @@ public class Aero : IDisposable
 	private ICpuController cpu;
 	private IGpuController gpu;
 	private IFanController fans;
-	private KeyboardController keyboard;
-	private BatteryController battery;
-	private DisplayController display;
-	private TouchpadController touchpad;
-	private BluetoothController bluetooth;
+	private IKeyboardController keyboard;
+	private IBatteryController battery;
+	private IDisplayController display;
+	private ITouchpadController touchpad;
+	private IBluetoothController bluetooth;
 
 	#endregion
 
@@ -31,7 +30,7 @@ public class Aero : IDisposable
 	/// <summary>
 	/// Gets the WMI interface.
 	/// </summary>
-	private AeroWmi Wmi => this.wmi ?? (this.wmi = new AeroWmi());
+	private AeroWmi Wmi => this.wmi ??= new AeroWmi();
 
 	/// <summary>
 	/// Gets the base board / notebook model name.
@@ -56,7 +55,7 @@ public class Aero : IDisposable
 	/// <summary>
 	/// Gets the CPU controller.
 	/// </summary>
-	public ICpuController Cpu => this.cpu ?? (this.cpu = new WmiCpuController(this.Wmi));
+	public ICpuController Cpu => this.cpu ??= new AeroWmiCpuController(this.Wmi);
 
 	/// <summary>
 	/// Gets the GPU controller.
@@ -84,7 +83,7 @@ public class Aero : IDisposable
 	/// <summary>
 	/// Gets Keyboard Fn key handler.
 	/// </summary>
-	public KeyboardController Keyboard => this.keyboard ?? (this.keyboard = new KeyboardController());
+	public IKeyboardController Keyboard => this.keyboard ??= new KeyboardController();
 
 	/// <summary>
 	/// Gets the fan controller.
@@ -112,31 +111,26 @@ public class Aero : IDisposable
 	/// <summary>
 	/// Gets the screen controller.
 	/// </summary>
-	public DisplayController Display => this.display ?? (this.display = new DisplayController(this.Wmi));
+	public IDisplayController Display => this.display ??= new AeroWmiDisplayController(this.Wmi);
 
 	/// <summary>
 	/// Gets the battery stats / controller.
 	/// </summary>
-	public BatteryController Battery => this.battery ?? (this.battery = new BatteryController(this.Wmi));
+	public IBatteryController Battery => this.battery ??= new AeroWmiBatteryController(this.Wmi);
 
 	/// <summary>
 	/// Gets the touchpad controller.
 	/// </summary>
-	public TouchpadController Touchpad => this.touchpad ?? (this.touchpad = new TouchpadController());
+	public ITouchpadController Touchpad => this.touchpad ??= new RegistryTouchpadController();
 
 	/// <summary>
 	/// Gets the Bluetooth controller.
 	/// </summary>
-	public BluetoothController Bluetooth => this.bluetooth ?? (this.bluetooth = new BluetoothController(this.Wmi));
+	public IBluetoothController Bluetooth => this.bluetooth ??= new AeroWmiBluetoothController(this.Wmi);
 
 	#endregion
 
 	#region Constructors
-
-	public Aero()
-	{
-
-	}
 
 	#endregion
 
@@ -157,10 +151,7 @@ public class Aero : IDisposable
 		foreach (var iface in NativeWifi.EnumerateInterfaces())
 		{
 			var radioSet = NativeWifi.GetInterfaceRadio(iface.Id)?.RadioSets.FirstOrDefault();
-			if (radioSet == null)
-				continue;
-
-			if (radioSet.HardwareOn != true)
+			if (radioSet is not { HardwareOn: true })
 				continue;
 
 			if (enabled)
@@ -183,8 +174,8 @@ public class Aero : IDisposable
 	public void Dispose()
 	{
 		this.Wmi?.Dispose();
-		this.Keyboard?.Dispose();
-		this.Touchpad?.Dispose();
+		(this.keyboard as IDisposable)?.Dispose();
+		(this.touchpad as IDisposable)?.Dispose();
 	}
 
 	#endregion

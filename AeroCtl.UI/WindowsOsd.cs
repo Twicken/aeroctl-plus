@@ -1,6 +1,9 @@
 ﻿using System;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
-using AeroCtl.Native;
+using Windows.Win32;
+using Windows.Win32.Foundation;
+using Windows.Win32.UI.Input.KeyboardAndMouse;
 
 namespace AeroCtl.UI;
 
@@ -9,17 +12,17 @@ namespace AeroCtl.UI;
 /// </summary>
 internal static class WindowsOsd
 {
-	private static IntPtr getOsdWindow()
+	private static HWND getOsdWindow()
 	{
-		return User32.FindWindow("NativeHWNDHost", "");
+		return PInvoke.FindWindow("NativeHWNDHost", "");
 	}
 
 	/// <summary>
 	/// Tries to get the Windows OSD host window.
 	/// </summary>
-	public static async ValueTask<IntPtr> FindOsdWindowAsync()
+	public static async ValueTask<HWND> FindOsdWindowAsync()
 	{
-		IntPtr hWnd = getOsdWindow();
+		HWND hWnd = getOsdWindow();
 		if (hWnd != IntPtr.Zero)
 			return hWnd;
 
@@ -29,20 +32,22 @@ internal static class WindowsOsd
 
 		INPUT[] inputs = new INPUT[2];
 
-		inputs[0].type = User32.INPUT_KEYBOARD;
-		inputs[1].type = User32.INPUT_KEYBOARD;
+		inputs[0].type = INPUT_TYPE.INPUT_KEYBOARD;
+		inputs[1].type = INPUT_TYPE.INPUT_KEYBOARD;
 
-		inputs[0].U.keyboard.wVk = User32.VK_VOLUME_MUTE;
-		inputs[1].U.keyboard.wVk = User32.VK_VOLUME_MUTE;
+		inputs[0].Anonymous.ki.wVk = VIRTUAL_KEY.VK_VOLUME_MUTE;
+		inputs[1].Anonymous.ki.wVk = VIRTUAL_KEY.VK_VOLUME_MUTE;
 
-		inputs[1].U.keyboard.dwFlags = User32.KEYEVENTF_KEYUP;
+		inputs[1].Anonymous.ki.dwFlags = KEYBD_EVENT_FLAGS.KEYEVENTF_KEYUP;
+
+		int cbSize = Marshal.SizeOf(typeof(INPUT));
 
 		for (int i = 0; i < 3; ++i)
 		{
-			User32.SendInput(2, inputs, INPUT.Size);
+			PInvoke.SendInput(inputs, cbSize);
 			await Task.Delay(1);
 
-			User32.SendInput(2, inputs, INPUT.Size);
+			PInvoke.SendInput(inputs, cbSize);
 			await Task.Delay(1);
 
 			hWnd = getOsdWindow();
@@ -53,7 +58,7 @@ internal static class WindowsOsd
 		}
 
 		// Give up.
-		return IntPtr.Zero;
+		return HWND.Null;
 	}
 
 	/// <summary>
@@ -62,12 +67,12 @@ internal static class WindowsOsd
 	/// <returns></returns>
 	public static async ValueTask<bool> ShowBrightnessAsync()
 	{
-		IntPtr hWnd = await FindOsdWindowAsync();
+		HWND hWnd = await FindOsdWindowAsync();
 		if (hWnd == IntPtr.Zero)
 			return false;
 
-		uint msg = User32.RegisterWindowMessage("SHELLHOOK");
-		return User32.PostMessage(hWnd, msg, new IntPtr(0x37), IntPtr.Zero);
+		uint msg = PInvoke.RegisterWindowMessage("SHELLHOOK");
+		return PInvoke.PostMessage(hWnd, msg, new WPARAM(0x37), default);
 	}
 
 }

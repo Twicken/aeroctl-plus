@@ -22,7 +22,7 @@ public class AeroSettings
 	public uint DisplayFrequencyDc { get; set; }
 	public int ChargeStop { get; set; } = -1;
 
-	private static string configPath;
+	private static readonly string configPath;
 	public static AeroSettings Default { get; } = new();
 
 	/// <summary>
@@ -52,7 +52,7 @@ public class AeroSettings
 			str.AppendLine(configPath);
 			str.AppendLine();
 			str.Append(ex.Message);
-			System.Windows.MessageBox.Show(str.ToString(), "Configuration error", MessageBoxButton.OK, MessageBoxImage.Error);
+			MessageBox.Show(str.ToString(), "Configuration error", MessageBoxButton.OK, MessageBoxImage.Error);
 		}
 	}
 

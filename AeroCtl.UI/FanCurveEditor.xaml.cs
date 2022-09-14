@@ -181,20 +181,20 @@ public partial class FanCurveEditor : Window
 				this.infoLabel.Text = $"Point {j}: {this.Points[j].Point.FanSpeed * 100.0:F1}% at {this.Points[j].Point.Temperature:F1}°C";
 			}
 
-			ellipse.MouseDown += (s, e) =>
+			ellipse.MouseDown += (_, _) =>
 			{
 				ellipse.Focus();
 				ellipse.CaptureMouse();
 				updateLabel();
 			};
 
-			ellipse.MouseUp += (s, e) =>
+			ellipse.MouseUp += (_, _) =>
 			{
 				ellipse.ReleaseMouseCapture();
 				this.infoLabel.Text = "";
 			};
 
-			ellipse.MouseMove += (s, e) =>
+			ellipse.MouseMove += (_, e) =>
 			{
 				if (!ellipse.IsMouseCaptured)
 					return;

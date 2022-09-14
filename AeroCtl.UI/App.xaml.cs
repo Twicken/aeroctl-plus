@@ -10,7 +10,6 @@ using System.Windows;
 using System.Windows.Forms;
 using System.Windows.Threading;
 using Microsoft.Win32;
-using Application = System.Windows.Application;
 
 namespace AeroCtl.UI;
 
@@ -54,7 +53,7 @@ public partial class App
 		Icon ico;
 		using (Stream stream = typeof(App).Assembly.GetManifestResourceStream("AeroCtl.UI.Main.ico"))
 		{
-			ico = new Icon(stream);
+			ico = new Icon(stream!);
 		}
 
 		// Create tray icon.
@@ -65,11 +64,11 @@ public partial class App
 			Visible = true,
 		};
 
-		this.trayIcon.DoubleClick += (s, e2) => { this.showWindow(); };
+		this.trayIcon.DoubleClick += (_, _) => { this.showWindow(); };
 
 		// Handle Fn key events.
-		this.aero.Keyboard.FnKeyPressed += (s, e2) => { this.Dispatcher.InvokeAsync(() => this.handleFnKey(e2)); };
-		this.aero.Touchpad.EnabledChanged += (s, e2) => { this.Dispatcher.InvokeAsync(() => this.onTouchpadEnabledChanged().AsTask()); };
+		this.aero.Keyboard.FnKeyPressed += (_, e2) => { this.Dispatcher.InvokeAsync(() => this.handleFnKey(e2)); };
+		this.aero.Touchpad.EnabledChanged += (_, _) => { this.Dispatcher.InvokeAsync(() => this.onTouchpadEnabledChanged().AsTask()); };
 
 		// To re-apply fan profile after wake up:
 		SystemEvents.SessionSwitch += this.onSessionSwitch;
@@ -147,7 +146,7 @@ public partial class App
 				this.window = new MainWindow(this.controller);
 
 				// Register close handler to set window back to null.
-				this.window.Closed += (s, e) =>
+				this.window.Closed += (_, _) =>
 				{
 					lock (this.windowLock)
 					{
@@ -265,8 +264,7 @@ public partial class App
 	{
 		// Re-apply fan profile after someone logs in or out (when the laptop comes 
 		// back from sleep) because it will default to 'Normal' otherwise.
-		if (e.Reason == SessionSwitchReason.SessionUnlock ||
-		    e.Reason == SessionSwitchReason.SessionLock)
+		if (e.Reason is SessionSwitchReason.SessionUnlock or SessionSwitchReason.SessionLock)
 			this.controller.FanProfileInvalid = true;
 	}
 

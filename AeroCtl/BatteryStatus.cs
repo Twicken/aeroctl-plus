@@ -1,38 +1,11 @@
 ﻿namespace AeroCtl;
 
-public readonly struct BatteryStatus
-{
-	/// <summary>
-	/// Gets the current battery charge in Wh.
-	/// </summary>
-	public double Charge { get; }
-
-	/// <summary>
-	/// Gets the (estimated) charge percent.s
-	/// </summary>
-	public int ChargePercent { get; }
-
-	/// <summary>
-	/// Gets the charge rate in W.
-	/// </summary>
-	public double ChargeRate { get; }
-
-	/// <summary>
-	/// Gets the discharge rate in W.
-	/// </summary>
-	public double DischargeRate { get; }
-
-	/// <summary>
-	/// Gets the voltage in V.
-	/// </summary>
-	public double Voltage { get; }
-
-	public BatteryStatus(double charge, int chargePercent, double chargeRate, double dischargeRate, double voltage)
-	{
-		this.Charge = charge;
-		this.ChargePercent = chargePercent;
-		this.ChargeRate = chargeRate;
-		this.DischargeRate = dischargeRate;
-		this.Voltage = voltage;
-	}
-}
+/// <summary>
+/// Contains statistics/measurements about a battery.
+/// </summary>
+/// <param name="Charge">The current battery charge in Wh</param>
+/// <param name="ChargePercent">The (estimated) charge percent</param>
+/// <param name="ChargeRate">The charge rate in W</param>
+/// <param name="DischargeRate">The discharge rate in W</param>
+/// <param name="Voltage">The battery voltage in V</param>
+public readonly record struct BatteryStatus(double Charge, int ChargePercent, double ChargeRate, double DischargeRate, double Voltage);

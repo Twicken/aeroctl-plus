@@ -1,4 +1,6 @@
-﻿using System;
+﻿// ReSharper disable InconsistentNaming
+
+using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
@@ -15,7 +17,8 @@ namespace AeroCtl.Rgb.LockKeys;
 static class Program
 {
 	private const int WH_KEYBOARD_LL = 13;
-	private const int WM_KEYDOWN = 0x0100;
+
+	//private const int WM_KEYDOWN = 0x0100;
 	private const int WM_KEYUP = 0x0101;
 
 	private const int VK_CAPITAL = 0x14;
@@ -38,7 +41,7 @@ static class Program
 		using (Timer lidCheckTimer = new Timer())
 		{
 			lidCheckTimer.Interval = 5000;
-			lidCheckTimer.Tick += (s, e) => { update(); };
+			lidCheckTimer.Tick += (_, _) => { update(); };
 			lidCheckTimer.Start();
 
 			Application.Run();
@@ -52,30 +55,21 @@ static class Program
 	private static void update()
 	{
 		syncContext = SynchronizationContext.Current ?? syncContext;
-		Effect.UpdateAsync().ContinueWith(t =>
-		{
-			syncContext?.Post(_ =>
-			{
-				t.Wait();
-			}, null);
-		});
+		Effect.UpdateAsync().ContinueWith(t => { syncContext?.Post(_ => { t.Wait(); }, null); });
 	}
 
 	private static void onSessionSwitch(object sender, SessionSwitchEventArgs e)
 	{
 		// Re-apply the effect. It seems that it gets corrupted sometimes for unknown reasons.
-		if (e.Reason == SessionSwitchReason.SessionUnlock ||
-		    e.Reason == SessionSwitchReason.SessionLock)
+		if (e.Reason is SessionSwitchReason.SessionUnlock or SessionSwitchReason.SessionLock)
 			update();
 	}
 
-	private static IntPtr setHook(LowLevelKeyboardProc proc)
+	private static IntPtr setHook(LowLevelKeyboardProc fn)
 	{
-		using (Process curProcess = Process.GetCurrentProcess())
-		using (ProcessModule curModule = curProcess.MainModule)
-		{
-			return SetWindowsHookEx(WH_KEYBOARD_LL, proc, GetModuleHandle(curModule.ModuleName), 0);
-		}
+		using Process curProcess = Process.GetCurrentProcess();
+		using ProcessModule curModule = curProcess.MainModule!;
+		return SetWindowsHookEx(WH_KEYBOARD_LL, fn, GetModuleHandle(curModule.ModuleName), 0);
 	}
 
 	private delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
@@ -85,9 +79,7 @@ static class Program
 		if (nCode >= 0 && wParam == (IntPtr)WM_KEYUP)
 		{
 			int vkCode = Marshal.ReadInt32(lParam);
-			if (vkCode == VK_CAPITAL ||
-			    vkCode == VK_NUMLOCK || 
-			    vkCode == VK_SCROLL)
+			if (vkCode is VK_CAPITAL or VK_NUMLOCK or VK_SCROLL)
 			{
 				update();
 			}
@@ -109,7 +101,7 @@ static class Program
 	[DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
 	private static extern IntPtr GetModuleHandle(string lpModuleName);
 }
-	
+
 [Flags]
 internal enum EffectState
 {
@@ -220,6 +212,7 @@ internal static class Effect
 		}
 
 		byte[] image = new byte[512];
+
 		void setColor(int key, Color color)
 		{
 			image[4 * key + 0] = (byte)key;

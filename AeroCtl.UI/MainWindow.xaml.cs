@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Linq;
 using System.Windows;
 using AeroCtl.UI.SoftwareFan;
 using Application = System.Windows.Application;
@@ -47,18 +46,44 @@ public partial class MainWindow : Window
 		Application.Current.Shutdown();
 	}
 
-	private void onEditHwCurveClicked(object sender, RoutedEventArgs e)
+	private async void onEditHwCurveClicked(object sender, RoutedEventArgs e)
 	{
-		FanCurve curve = this.Controller.Aero.Fans.GetFanCurve();
-		FanPoint[] clone = curve.ToArray();
-		FanCurveEditor editor = new FanCurveEditor(clone, FanCurveKind.Step);
-		editor.CurveApplied += (s, e2) =>
+		IFanCurve curve;
+		FanPoint[] points;
+
+		// Try to read the curve from hardware.
+		try
 		{
-			for (int i = 0; i < curve.Count; ++i)
+			curve = this.Controller.Aero.Fans.GetFanCurve();
+			points = new FanPoint[curve.Count];
+			for (int i = 0; i < points.Length; ++i)
+				points[i] = await curve.GetPointAsync(i);
+		}
+		catch (Exception ex)
+		{
+			this.Controller.FanException = ex;
+			return;
+		}
+
+		// Open editor.
+		FanCurveEditor editor = new FanCurveEditor(points, FanCurveKind.Step);
+
+		editor.CurveApplied += async (_, _) =>
+		{
+			// Apply curve back to hardware.
+			try
 			{
-				curve[i] = clone[i];
+				for (int i = 0; i < curve.Count; ++i)
+				{
+					await curve.SetPointAsync(i, points[i]);
+				}
+			}
+			catch (Exception ex)
+			{
+				this.Controller.FanException = ex;
 			}
 		};
+
 		editor.ShowDialog();
 	}
 
@@ -67,7 +92,7 @@ public partial class MainWindow : Window
 		FanConfig cfg = new FanConfig(this.Controller.SoftwareFanConfig);
 		List<FanPoint> curve = new(cfg.Curve);
 		FanCurveEditor editor = new FanCurveEditor(curve, FanCurveKind.Linear);
-		editor.CurveApplied += (s, e2) =>
+		editor.CurveApplied += (_, _) =>
 		{
 			cfg.Curve = curve.ToImmutableArray();
 			this.Controller.SoftwareFanConfig = cfg;

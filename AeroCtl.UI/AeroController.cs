@@ -2,11 +2,9 @@
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
-using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
-using System.Json;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -127,14 +125,14 @@ public class AeroController : INotifyPropertyChanged
 
 	#region KeyboardFWVersion
 
-	private Version keyboardFWVersion;
+	private Version keyboardFwVersion;
 
-	public Version KeyboardFWVersion
+	public Version KeyboardFwVersion
 	{
-		get => this.keyboardFWVersion;
+		get => this.keyboardFwVersion;
 		private set
 		{
-			this.keyboardFWVersion = value;
+			this.keyboardFwVersion = value;
 			this.OnPropertyChanged();
 		}
 	}
@@ -227,7 +225,7 @@ public class AeroController : INotifyPropertyChanged
 
 	public int DisplayBrightness
 	{
-		get => (int)this.displayBrightness;
+		get => this.displayBrightness;
 		set
 		{
 			this.displayBrightness = value;
@@ -252,8 +250,11 @@ public class AeroController : INotifyPropertyChanged
 			this.wifiEnabled = value;
 			this.OnPropertyChanged();
 
-			if (!this.updating.Value && value.HasValue)
-				this.updates.Enqueue(async () => await this.Aero.SetWifiEnabledAsync(value.Value));
+			if (this.updating.Value) return;
+			if (!value.HasValue) return;
+
+			bool en = value.Value;
+			this.updates.Enqueue(async () => await this.Aero.SetWifiEnabledAsync(en));
 		}
 	}
 
@@ -271,8 +272,11 @@ public class AeroController : INotifyPropertyChanged
 			this.cameraEnabled = value;
 			this.OnPropertyChanged();
 
-			if (!this.updating.Value && value.HasValue)
-				this.updates.Enqueue(async () => await this.Aero.SetCameraEnabledAsync(value.Value));
+			if (this.updating.Value) return;
+			if (!value.HasValue) return;
+
+			bool en = value.Value;
+			this.updates.Enqueue(async () => await this.Aero.SetCameraEnabledAsync(en));
 		}
 	}
 
@@ -1037,7 +1041,7 @@ public class AeroController : INotifyPropertyChanged
 				this.BatteryState = this.Aero.Battery.State;
 
 				if (this.Aero.Keyboard.Rgb != null)
-					this.KeyboardFWVersion = await this.Aero.Keyboard.Rgb.GetFirmwareVersionAsync();
+					this.KeyboardFwVersion = await this.Aero.Keyboard.Rgb.GetFirmwareVersionAsync();
 			}
 
 			if (mode >= UpdateMode.Normal)
@@ -1060,11 +1064,13 @@ public class AeroController : INotifyPropertyChanged
 				{
 					this.GpuConfigAvailable = true;
 
-					this.GpuAiBoostSupported = newGpu.AiBoostSupported;
-					this.GpuPowerConfigSupported = newGpu.PowerConfigSupported;
-					this.GpuDynamicBoostSupported = newGpu.DynamicBoostSupported;
-					this.GpuThermalTargetSupported = newGpu.ThermalTargetSupported;
+					// Default to true for undetermined support status.
+					this.GpuAiBoostSupported = newGpu.AiBoostSupported ?? true;
+					this.GpuPowerConfigSupported = newGpu.PowerConfigSupported ?? true;
+					this.GpuDynamicBoostSupported = newGpu.DynamicBoostSupported ?? true;
+					this.GpuThermalTargetSupported = newGpu.ThermalTargetSupported ?? true;
 
+					// Update GPU settings for those that are supported.
 					this.GpuAiBoost = this.GpuAiBoostSupported && await newGpu.GetAiBoostEnabledAsync();
 					this.GpuPowerConfig = this.GpuPowerConfigSupported && await newGpu.GetPowerConfigAsync();
 					this.GpuDynamicBoost = this.GpuDynamicBoostSupported && await newGpu.GetDynamicBoostAsync();

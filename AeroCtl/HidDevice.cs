@@ -1,5 +1,6 @@
-﻿using System.IO;
-using AeroCtl.Native;
+﻿using System;
+using System.IO;
+using Windows.Win32.Devices.HumanInterfaceDevice;
 using Microsoft.Win32.SafeHandles;
 
 namespace AeroCtl;
@@ -7,7 +8,7 @@ namespace AeroCtl;
 /// <summary>
 /// Represents an opened HID instance.
 /// </summary>
-public class HidDevice
+public class HidDevice : IDisposable
 {
 	public string Path { get; }
 	public HIDD_ATTRIBUTES Attributes { get; }
@@ -23,5 +24,12 @@ public class HidDevice
 		this.Handle = handle;
 
 		this.Stream = new FileStream(this.Handle, FileAccess.ReadWrite, 4096, true);
+	}
+
+	public void Dispose()
+	{
+		this.Stream.Dispose();
+		this.Handle.Close();
+		this.Handle.Dispose();
 	}
 }
