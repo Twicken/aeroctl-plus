@@ -25,7 +25,7 @@ This program likely will not run on a clean Windows installation as it depends o
 ## Installation
 
 1. Install Gigabyte ControlCenter or SmartManager if it isn't already.
-    * Install [.NET 5.0 Runtime](https://dotnet.microsoft.com/download/dotnet/5.0/runtime) if it isn't already.
+    * Install [.NET 6.0 Runtime](https://dotnet.microsoft.com/download/dotnet/6.0/runtime) if it isn't already.
 2. Quit CC/SM and disable its autostart (e.g. via Task Manager's Autostart tab)
 3. Download the latest binary release package (https://gitlab.com/wtwrp/aeroctl/-/releases)
     * Alternatively, a development build can be downloaded from [here](https://f.0x.re/aeroctl/master/AeroCtl.UI.exe)
@@ -49,6 +49,7 @@ Reports by users having a good experience.
 * Aero 15-YA
 * Aero 15-YB
 * Aero 15-KB
+* Aero 16-YE5
 
 ### Negative feedback
 
