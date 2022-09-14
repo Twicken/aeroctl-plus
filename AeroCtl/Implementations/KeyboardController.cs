@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Windows.Win32;
@@ -72,7 +73,7 @@ public class KeyboardController : IKeyboardController, IDisposable
 
 	#region Constructors
 
-	public KeyboardController()
+	public unsafe KeyboardController()
 	{
 		// Get HID GUID.
 		PInvoke.HidD_GetHidGuid(out Guid hidGuid);
@@ -82,68 +83,83 @@ public class KeyboardController : IKeyboardController, IDisposable
 		using SetupDiDestroyDeviceInfoListSafeHandle classDevs = PInvoke.SetupDiGetClassDevs(hidGuid, null, HWND.Null, PInvoke.DIGCF_DEVICEINTERFACE | PInvoke.DIGCF_PRESENT);
 		try
 		{
-			// Enumerate HID devices.
-			for (uint index = 0; ; ++index)
+			const int bufSize = 256;
+			Span<byte> buf = stackalloc byte[4 + bufSize];
+			fixed (byte* bufPtr = buf)
 			{
-				SP_DEVICE_INTERFACE_DATA deviceInterfaceData = new SP_DEVICE_INTERFACE_DATA { cbSize = (uint)Marshal.SizeOf<SP_DEVICE_INTERFACE_DATA>() };
-				if (!PInvoke.SetupDiEnumDeviceInterfaces(classDevs, null, hidGuid, index, ref deviceInterfaceData))
-					break; // End of list.
+				SP_DEVICE_INTERFACE_DETAIL_DATA_W* detailData = (SP_DEVICE_INTERFACE_DETAIL_DATA_W*)bufPtr;
+				detailData->cbSize = IntPtr.Size == 8 ? 8U : (uint)(4 + Marshal.SystemDefaultCharSize);
 
-				unsafe
+				// Enumerate HID devices.
+				for (uint index = 0; ; ++index)
 				{
-					SP_DEVICE_INTERFACE_DETAIL_DATA_W deviceInterfaceDetailData = new() { cbSize = IntPtr.Size == 8 ? 8U : (uint)(4 + Marshal.SystemDefaultCharSize) };
+					SP_DEVICE_INTERFACE_DATA deviceInterfaceData = new SP_DEVICE_INTERFACE_DATA { cbSize = (uint)Marshal.SizeOf<SP_DEVICE_INTERFACE_DATA>() };
+					if (!PInvoke.SetupDiEnumDeviceInterfaces(classDevs, null, hidGuid, index, ref deviceInterfaceData))
+						break; // End of list.
+
 					SP_DEVINFO_DATA deviceInfoData = new SP_DEVINFO_DATA { cbSize = (uint)Marshal.SizeOf<SP_DEVINFO_DATA>() };
 					uint requiredSize = 0;
-					if (PInvoke.SetupDiGetDeviceInterfaceDetail(classDevs, deviceInterfaceData, &deviceInterfaceDetailData, 256U, &requiredSize, &deviceInfoData))
+					if (!PInvoke.SetupDiGetDeviceInterfaceDetail(classDevs, deviceInterfaceData, detailData, bufSize, &requiredSize, &deviceInfoData))
+						throw new Win32Exception(Marshal.GetLastWin32Error());
+
+					// Found one.
+					// Try to open device.
+					string devPath = Marshal.PtrToStringUni(new IntPtr(&detailData->DevicePath._0));
+					SafeFileHandle devHandle = PInvoke.CreateFile(
+						devPath,
+						FILE_ACCESS_FLAGS.FILE_GENERIC_READ | FILE_ACCESS_FLAGS.FILE_GENERIC_WRITE,
+						FILE_SHARE_MODE.FILE_SHARE_READ | FILE_SHARE_MODE.FILE_SHARE_WRITE,
+						null,
+						FILE_CREATION_DISPOSITION.OPEN_EXISTING,
+						FILE_FLAGS_AND_ATTRIBUTES.FILE_FLAG_OVERLAPPED,
+						null);
+
+					// Get HID attributes.
+					HIDP_CAPS caps;
+					if (!PInvoke.HidD_GetAttributes(devHandle, out HIDD_ATTRIBUTES attributes))
 					{
-						// Found one.
-						// Try to open device.
-						string devPath = deviceInterfaceDetailData.DevicePath.ToString();
-						SafeFileHandle devHandle = PInvoke.CreateFile(
-							devPath,
-							FILE_ACCESS_FLAGS.FILE_GENERIC_READ | FILE_ACCESS_FLAGS.FILE_GENERIC_WRITE,
-							FILE_SHARE_MODE.FILE_SHARE_READ | FILE_SHARE_MODE.FILE_SHARE_WRITE,
-							null,
-							FILE_CREATION_DISPOSITION.CREATE_NEW | FILE_CREATION_DISPOSITION.CREATE_ALWAYS,
-							FILE_FLAGS_AND_ATTRIBUTES.FILE_FLAG_OVERLAPPED,
-							null);
+						devHandle.Dispose();
+						continue;
+					}
 
-						// Get HID attributes.
-						HIDP_CAPS caps;
-						PInvoke.HidD_GetAttributes(devHandle, out HIDD_ATTRIBUTES attributes);
+					// Match against Gigabyte keyboard product IDs.
+					if (!supportedKeyboards.TryGetValue(attributes.VendorID, out ushort[] pids) ||
+						!pids.Contains(attributes.ProductID))
+					{
+						devHandle.Dispose();
+						continue;
+					}
 
-						// Match against Gigabyte keyboard product IDs.
-						if (!supportedKeyboards.TryGetValue(attributes.VendorID, out ushort[] pids))
-							continue;
+					// Get HID capabilities.
+					IntPtr preparsedData = IntPtr.Zero;
+					try
+					{
+						if (!PInvoke.HidD_GetPreparsedData(devHandle, out preparsedData))
+							throw new Win32Exception(Marshal.GetLastWin32Error());
 
-						if (!pids.Contains(attributes.ProductID))
-							continue;
+						if (PInvoke.HidP_GetCaps(preparsedData, out caps) != PInvoke.HIDP_STATUS_SUCCESS)
+							throw new Win32Exception(Marshal.GetLastWin32Error());
+					}
+					catch (Win32Exception ex) when (ex.ErrorCode == -2147467259) // Access denied
+					{
+						Debug.WriteLine($"Access to HID device denied: {devPath}");
+						devHandle.Dispose();
+						continue;
+					}
+					finally
+					{
+						if (preparsedData != IntPtr.Zero)
+							PInvoke.HidD_FreePreparsedData(preparsedData);
+					}
 
-						// Get HID capabilities.
-						IntPtr preparsedData = IntPtr.Zero;
-						try
-						{
-							if (!PInvoke.HidD_GetPreparsedData(devHandle, out preparsedData))
-								throw new Win32Exception(Marshal.GetLastWin32Error());
+					// Store device.
+					HidDevice dev = new HidDevice(devPath, attributes, caps, devHandle);
+					devs.Add(dev);
 
-							if (PInvoke.HidP_GetCaps(preparsedData, out caps) != PInvoke.HIDP_STATUS_SUCCESS)
-								throw new Win32Exception(Marshal.GetLastWin32Error());
-						}
-						finally
-						{
-							if (preparsedData != IntPtr.Zero)
-								PInvoke.HidD_FreePreparsedData(preparsedData);
-						}
-
-						// Store device.
-						HidDevice dev = new HidDevice(devPath, attributes, caps, devHandle);
-						devs.Add(dev);
-
-						// Find RGB controller.
-						if (caps.UsagePage == 0xFF01 && caps.Usage == 1 && caps.FeatureReportByteLength == 9)
-						{
-							this.Rgb = new Ite829XRgbController(dev);
-						}
+					// Find RGB controller.
+					if (caps.UsagePage == 0xFF01 && caps.Usage == 1 && caps.FeatureReportByteLength == 9)
+					{
+						this.Rgb = new Ite829XRgbController(dev);
 					}
 				}
 			}

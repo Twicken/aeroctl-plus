@@ -88,8 +88,8 @@ public class AeroWmiDisplayController : IDisplayController
 		return enumDisplayDevices()
 			.Where(d => (d.StateFlags & PInvoke.DISPLAY_DEVICE_REMOTE) == 0)
 			.Where(d => d.DeviceID.ToString().Contains("VEN_8086"))
-			.OrderBy(d => d.DeviceName)
-			.FirstOrDefault().DeviceName.ToString();
+			.Select(d => d.DeviceName.ToString())
+			.MinBy(d => d);
 	}
 
 

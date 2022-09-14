@@ -47,7 +47,7 @@ public partial class App
 		this.controller.Load();
 
 		// Create background update task.
-		this.updateTask = this.Dispatcher.InvokeAsync(() => this.updateLoop(this.cancellationTokenSource.Token), DispatcherPriority.Background).Task;
+		this.updateTask = this.Dispatcher.InvokeAsync(() => this.updateLoop(this.cancellationTokenSource.Token), DispatcherPriority.Normal).Task;
 
 		// Get app icon.
 		Icon ico;
@@ -122,11 +122,11 @@ public partial class App
 				await this.aero.Display.ToggleScreenAsync();
 				break;
 
-			//case FnKey.ToggleTouchpad:
-			//	bool touchPad = !await this.aero.Touchpad.GetEnabledAsync();
-			//	await this.aero.Touchpad.SetEnabledAsync(touchPad);
-			//	this.trayIcon.ShowBalloonTip(notificationTimeout, this.title, $"Touchpad {(touchPad ? "enabled" : "disabled")}.", ToolTipIcon.Info);
-			//	break;
+				//case FnKey.ToggleTouchpad:
+				//	bool touchPad = !await this.aero.Touchpad.GetEnabledAsync();
+				//	await this.aero.Touchpad.SetEnabledAsync(touchPad);
+				//	this.trayIcon.ShowBalloonTip(notificationTimeout, this.title, $"Touchpad {(touchPad ? "enabled" : "disabled")}.", ToolTipIcon.Info);
+				//	break;
 		}
 	}
 
@@ -215,9 +215,12 @@ public partial class App
 		await Task.Yield();
 		try
 		{
-			for (;;)
+			Stopwatch watch = new();
+			for (; ; )
 			{
-				UpdateMode mode = UpdateMode.Light;
+				watch.Restart();
+				int interval = 1000;
+				UpdateMode mode;
 
 				if (first)
 				{
@@ -228,9 +231,20 @@ public partial class App
 				{
 					mode = UpdateMode.Normal;
 				}
+				else
+				{
+					interval = 2000;
+					mode = UpdateMode.Light;
+				}
 
 				await this.controller.UpdateAsync(mode);
-				await Task.Delay(750, token);
+
+				double elapsed = watch.Elapsed.TotalMilliseconds;
+				Debug.WriteLine($"Aero data updated in {elapsed:F1} ms");
+
+				int pauseFor = (int)(interval - elapsed);
+				if (pauseFor > 0)
+					await Task.Delay(pauseFor, token);
 			}
 		}
 		catch (OperationCanceledException)

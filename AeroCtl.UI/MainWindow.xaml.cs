@@ -46,45 +46,55 @@ public partial class MainWindow : Window
 		Application.Current.Shutdown();
 	}
 
+	private bool hwEditorOpen;
 	private async void onEditHwCurveClicked(object sender, RoutedEventArgs e)
 	{
-		IFanCurve curve;
-		FanPoint[] points;
-
-		// Try to read the curve from hardware.
+		if (this.hwEditorOpen) return;
+		this.hwEditorOpen = true;
 		try
 		{
-			curve = this.Controller.Aero.Fans.GetFanCurve();
-			points = new FanPoint[curve.Count];
-			for (int i = 0; i < points.Length; ++i)
-				points[i] = await curve.GetPointAsync(i);
-		}
-		catch (Exception ex)
-		{
-			this.Controller.FanException = ex;
-			return;
-		}
+			IFanCurve curve;
+			FanPoint[] points;
 
-		// Open editor.
-		FanCurveEditor editor = new FanCurveEditor(points, FanCurveKind.Step);
-
-		editor.CurveApplied += async (_, _) =>
-		{
-			// Apply curve back to hardware.
+			// Try to read the curve from hardware.
 			try
 			{
-				for (int i = 0; i < curve.Count; ++i)
-				{
-					await curve.SetPointAsync(i, points[i]);
-				}
+				curve = this.Controller.Aero.Fans.GetFanCurve();
+				points = new FanPoint[curve.Count];
+				for (int i = 0; i < points.Length; ++i)
+					points[i] = await curve.GetPointAsync(i);
 			}
 			catch (Exception ex)
 			{
 				this.Controller.FanException = ex;
+				return;
 			}
-		};
 
-		editor.ShowDialog();
+			// Open editor.
+			FanCurveEditor editor = new FanCurveEditor(points, FanCurveKind.Step);
+
+			editor.CurveApplied += async (_, _) =>
+			{
+				// Apply curve back to hardware.
+				try
+				{
+					for (int i = 0; i < curve.Count; ++i)
+					{
+						await curve.SetPointAsync(i, points[i]);
+					}
+				}
+				catch (Exception ex)
+				{
+					this.Controller.FanException = ex;
+				}
+			};
+
+			editor.ShowDialog();
+		}
+		finally
+		{
+			this.hwEditorOpen = false;
+		}
 	}
 
 	private void onEditSwCurveClicked(object sender, RoutedEventArgs e)
