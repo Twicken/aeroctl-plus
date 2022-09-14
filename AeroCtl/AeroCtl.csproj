@@ -1,14 +1,12 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
-	<PropertyGroup>
-		<TargetFramework>net6.0-windows</TargetFramework>
-		<PlatformTarget>x64</PlatformTarget>
-		<UseWindowsForms>true</UseWindowsForms>
-		<DebugType>embedded</DebugType>
+	<Import Project="..\Common.targets" />
 
-		<EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
+	<PropertyGroup>
+		<UseWindowsForms>true</UseWindowsForms>
 	</PropertyGroup>
+
 	<ItemGroup>
-	  <None Remove="NativeMethods.json" />
+		<None Remove="NativeMethods.json" />
 	</ItemGroup>
 
 	<ItemGroup>

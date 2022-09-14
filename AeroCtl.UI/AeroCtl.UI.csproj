@@ -1,21 +1,17 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
+	<Import Project= "..\Common.targets" />
+
 	<PropertyGroup>
-		<TargetFramework>net6.0-windows</TargetFramework>
-		<PlatformTarget>x64</PlatformTarget>
 		<OutputType>WinExe</OutputType>
+
 		<Description>Open-source AERO control panel</Description>
 		<AssemblyTitle>AeroCtl</AssemblyTitle>
 		<Product>AeroCtl</Product>
-		<Copyright>Copyright © WTWRP 2022</Copyright>
 		<UseWpf>true</UseWpf>
 		<UseWindowsForms>true</UseWindowsForms>
 		<ApplicationManifest>app.manifest</ApplicationManifest>
 		<ApplicationIcon>Main.ico</ApplicationIcon>
 		<PublishSingleFile>true</PublishSingleFile>
-		<DebugType>embedded</DebugType>
-		<GenerateAssemblyVersionAttribute>false</GenerateAssemblyVersionAttribute>
-		<GenerateAssemblyFileVersionAttribute>false</GenerateAssemblyFileVersionAttribute>
-		<GenerateAssemblyInformationalVersionAttribute>false</GenerateAssemblyInformationalVersionAttribute>
 	</PropertyGroup>
 
 	<ItemGroup>
@@ -25,6 +21,5 @@
 	<ItemGroup>
 		<None Remove="Main.ico" />
 		<EmbeddedResource Include="Main.ico" />
-		<PackageReference Include="GitInfo" Version="2.2.0" />
 	</ItemGroup>
 </Project>
