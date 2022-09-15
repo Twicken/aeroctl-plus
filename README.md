@@ -25,13 +25,13 @@ This program likely will not run on a clean Windows installation as it depends o
 ## Installation
 
 1. Install Gigabyte ControlCenter or SmartManager if it isn't already.
-    * Install [.NET 6.0 Runtime](https://dotnet.microsoft.com/download/dotnet/6.0/runtime) if it isn't already.
-2. Quit CC/SM and disable its autostart (e.g. via Task Manager's Autostart tab)
-3. Download the latest binary release package (https://gitlab.com/wtwrp/aeroctl/-/releases)
+2. Install [Microsoft .NET 6.0 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/thank-you/runtime-desktop-6.0.9-windows-x64-installer) if it isn't already.
+3. Quit CC/SM and disable its autostart (e.g. via Task Manager's Autostart tab)
+4. Download the latest binary release package (https://gitlab.com/wtwrp/aeroctl/-/releases)
     * Alternatively, a development build can be downloaded from [here](https://f.0x.re/aeroctl/master/AeroCtl.UI.exe)
-4. Unpack the archive to your preferred directory.
-5. Run `AeroCtl.UI.exe` as administrator from the unpacked directory.
-6. (Optional) Use Windows' task scheduler to add a task to autostart aeroctl as administrator on logon.
+5. Unpack the archive to your preferred directory.
+6. Run `AeroCtl.UI.exe` as administrator from the unpacked directory.
+7. (Optional) Use Windows' task scheduler to add a task to autostart aeroctl as administrator on logon.
 
 ## Supported devices
 

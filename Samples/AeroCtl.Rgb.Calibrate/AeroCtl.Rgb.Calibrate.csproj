@@ -1,9 +1,8 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
+	<Import Project="..\Common.targets" />
 
 	<PropertyGroup>
 		<OutputType>Exe</OutputType>
-		<PlatformTarget>x64</PlatformTarget>
-		<TargetFramework>net6.0-windows</TargetFramework>
 	</PropertyGroup>
 
 	<ItemGroup>

@@ -13,7 +13,7 @@ build:
   image: registry.gitlab.com/wtwrp/aeroctl/buildenv:latest
   tags: [ "winserver2022" ]
   script:
-    - 'dotnet publish .\AeroCtl.UI\ --configuration Release --runtime win-x64 --no-self-contained -o publish'
+    - 'dotnet publish .\AeroCtl.UI\ -c Release -o publish'
   artifacts:
     paths:
      - .\publish
