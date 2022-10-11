@@ -22,6 +22,12 @@ internal static class WindowsOsd
 	/// </summary>
 	public static async ValueTask<HWND> FindOsdWindowAsync()
 	{
+		if (Environment.OSVersion.Platform != PlatformID.Win32NT || Environment.OSVersion.Version.Major > 10)
+		{
+			// Windows 11 does not have this OSD anymore.
+			return HWND.Null;
+		}
+
 		HWND hWnd = getOsdWindow();
 		if (hWnd != IntPtr.Zero)
 			return hWnd;
@@ -68,11 +74,10 @@ internal static class WindowsOsd
 	public static async ValueTask<bool> ShowBrightnessAsync()
 	{
 		HWND hWnd = await FindOsdWindowAsync();
-		if (hWnd == IntPtr.Zero)
+		if (hWnd.IsNull)
 			return false;
 
 		uint msg = PInvoke.RegisterWindowMessage("SHELLHOOK");
 		return PInvoke.PostMessage(hWnd, msg, new WPARAM(0x37), default);
 	}
-
 }
