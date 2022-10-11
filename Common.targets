@@ -17,7 +17,7 @@
 	</PropertyGroup>
 
 	<ItemGroup>
-		<Compile Include="..\SemVer.cs" Link="Properties\SemVer.cs"/>
+		<Compile Include="$(MSBuildThisFileDirectory)\SemVer.cs" Link="Properties\SemVer.cs"/>
 	</ItemGroup>
 
 	<ItemGroup>
