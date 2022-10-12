@@ -22,7 +22,7 @@ internal static class WindowsOsd
 	/// </summary>
 	public static async ValueTask<HWND> FindOsdWindowAsync()
 	{
-		if (Environment.OSVersion.Platform != PlatformID.Win32NT || Environment.OSVersion.Version.Major > 10)
+		if (Environment.OSVersion.Platform != PlatformID.Win32NT || Environment.OSVersion.Version.Build >= 22000)
 		{
 			// Windows 11 does not have this OSD anymore.
 			return HWND.Null;
