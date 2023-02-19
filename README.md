@@ -22,15 +22,28 @@ Beware, this tool talks to various APIs, most of them proprietary and undocument
 
 This program likely will not run on a clean Windows installation as it depends on the Gigabyte ACPI WMI driver. I believe the only thing you need is `C:\Windows\SysWOW64\acpimof.dll` and its respective registry entry (see the "Installation" part [here](https://github.com/microsoft/Windows-driver-samples/tree/master/wmi/wmiacpi#installation)), but I have not tested this. The easiest way is to just install the Gigabyte app and disable all its autostarts and services.
 
-## Installation
+## Installation using the official ControlCenter/SmartManager
 
 1. Install Gigabyte ControlCenter or SmartManager if it isn't already.
 2. Install [Microsoft .NET 6.0 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/thank-you/runtime-desktop-6.0.9-windows-x64-installer) if it isn't already.
 3. Quit CC/SM and disable its autostart (e.g. via Task Manager's Autostart tab)
-4. Download the latest binary release package (https://gitlab.com/wtwrp/aeroctl/-/releases).
+4. Reboot
+5. Download the latest binary release package (https://gitlab.com/wtwrp/aeroctl/-/releases).
     * Alternatively, a development build can be downloaded from [here](https://f.0x.re/aeroctl/master/AeroCtl.UI.exe)
-5. Run `AeroCtl.UI.exe` as administrator from the unpacked directory.
-6. (Optional) Use Windows' task scheduler to add a task to autostart AeroCtl as Administrator on logon.
+6. Run `AeroCtl.UI.exe` as administrator from the unpacked directory.
+7. (Optional) Use Windows' task scheduler to add a task to autostart AeroCtl as Administrator on logon.
+
+## Manual Installation
+
+It is also possible to skip installation of the official ControlCenter by doing the minimum steps necessary to get the WMI provider installed.
+
+1. Download the Gigabyte ControlCenter or SmartManager.
+2. Extract the setup (e.g. using 7-Zip).
+3. Locate `acpimof.dll` and copy it to `C:\Windows\SysWOW64`.
+4. Open `regedit` and go to `HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\WmiAcpi`.
+5. Create a string value called `MofImagePath` (if it does not exist already) and set it to `C:\Windows\SysWOW64\acpimof.dll`.
+6. Reboot
+7. Follow steps 5 to 7 of the other installation method.
 
 ## Supported devices
 
