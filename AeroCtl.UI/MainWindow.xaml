@@ -64,7 +64,8 @@
 						</Grid>
 
 						<TextBlock Grid.Row="1" Grid.Column="0" Margin="2">Serial number</TextBlock>
-						<TextBox Grid.Row="1" Grid.Column="1" x:Name="SnTextBox" IsReadOnly="True" Text="{Binding Path=Controller.SerialNumber, Mode=OneWay}">
+						<TextBox Grid.Row="1" Grid.Column="1" x:Name="SnTextBox" IsReadOnly="True"
+						         Text="{Binding Path=Controller.SerialNumber, Mode=OneWay}">
 							<TextBox.Resources>
 								<Style TargetType="{x:Type ScrollViewer}">
 									<Style.Triggers>
@@ -116,18 +117,26 @@
 									          ToolTip="Seems to overclock the GPU a little.">
 										GPU boost / OC
 									</CheckBox>
-									<CheckBox IsChecked="{Binding Controller.GpuThermalTarget}" IsEnabled="{Binding Controller.GpuThermalTargetSupported}"
-									          ToolTip="No idea what exactly this does. Turns the fans off for a second.">
-										GPU thermal target
+									<CheckBox IsChecked="{Binding Controller.GpuPowerConfig}"
+									          IsEnabled="{Binding Controller.GpuPowerConfigSupported}" ToolTip="+10W TDP.">
+										GPU power config
 									</CheckBox>
-									<CheckBox IsChecked="{Binding Controller.GpuPowerConfig}" IsEnabled="{Binding Controller.GpuPowerConfigSupported}" ToolTip="+10W TDP.">GPU power config</CheckBox>
-									<CheckBox IsChecked="{Binding Controller.GpuDynamicBoost}" IsEnabled="{Binding Controller.GpuDynamicBoostSupported}"
+									<CheckBox IsChecked="{Binding Controller.GpuDynamicBoost}"
+									          IsEnabled="{Binding Controller.GpuDynamicBoostSupported}"
 									          ToolTip="GPU dynamic TDP depends on CPU TDP.">
 										GPU dynamic boost
 									</CheckBox>
+									<CheckBox IsChecked="{Binding Controller.GpuThermalTarget}"
+									          IsEnabled="{Binding Controller.GpuThermalTargetSupported}"
+									          ToolTip="Limits CPU (and possibly GPU) power and turns off fans if they are below some thermal threshold (about 55°C).">
+										Aggressive thermal target
+									</CheckBox>
 								</StackPanel>
 								<StackPanel Margin="0 0 16 0">
-									<CheckBox IsChecked="{Binding Controller.StartMinimized}" ToolTip="Whether the app will start minimized to tray.">Start minimized</CheckBox>
+									<CheckBox IsChecked="{Binding Controller.StartMinimized}"
+									          ToolTip="Whether the app will start minimized to tray.">
+										Start minimized
+									</CheckBox>
 								</StackPanel>
 							</StackPanel>
 						</StackPanel>
@@ -149,7 +158,8 @@
 								</StackPanel>
 							</Grid>
 						</Label>
-						<Slider Name="ScreenBrightness" Minimum="0" Maximum="100" IsSnapToTickEnabled="True" Value="{Binding Path=Controller.DisplayBrightness}" />
+						<Slider Name="ScreenBrightness" Minimum="0" Maximum="100" IsSnapToTickEnabled="True"
+						        Value="{Binding Path=Controller.DisplayBrightness}" />
 						<Grid>
 							<Grid.ColumnDefinitions>
 								<ColumnDefinition Width="Auto" />
@@ -163,7 +173,8 @@
 
 							<Label Grid.Row="0" Grid.Column="0" Target="{Binding ElementName=DisplayFreqDc}">Current display frequency:</Label>
 							<ComboBox Grid.Row="0" Grid.Column="1" ItemsSource="{Binding Path=Controller.DisplayFrequencies}"
-							          SelectedItem="{Binding Path=Controller.DisplayFrequency}" IsEnabled="{Binding Path=Controller.DisplayAvailable}">
+							          SelectedItem="{Binding Path=Controller.DisplayFrequency}"
+							          IsEnabled="{Binding Path=Controller.DisplayAvailable}">
 								<ComboBox.ItemTemplate>
 									<DataTemplate>
 										<TextBlock Text="{Binding Converter={StaticResource DispFreqConv}}" />
@@ -172,8 +183,10 @@
 							</ComboBox>
 
 							<Label Grid.Row="1" Grid.Column="0" Target="{Binding ElementName=DisplayFreqDc}">Switch to this frequency on battery:</Label>
-							<ComboBox Grid.Row="1" Grid.Column="1" Name="DisplayFreqDc" ItemsSource="{Binding Path=Controller.DisplayFrequencyChoices}"
-							          SelectedItem="{Binding Path=Controller.DisplayFrequencyDc}" IsEnabled="{Binding Path=Controller.DisplayAvailable}">
+							<ComboBox Grid.Row="1" Grid.Column="1" Name="DisplayFreqDc"
+							          ItemsSource="{Binding Path=Controller.DisplayFrequencyChoices}"
+							          SelectedItem="{Binding Path=Controller.DisplayFrequencyDc}"
+							          IsEnabled="{Binding Path=Controller.DisplayAvailable}">
 								<ComboBox.ItemTemplate>
 									<DataTemplate>
 										<TextBlock Text="{Binding Converter={StaticResource DispFreqConv}}" />
@@ -182,8 +195,10 @@
 							</ComboBox>
 
 							<Label Grid.Row="2" Grid.Column="0" Target="{Binding ElementName=DisplayFreqAc}">Switch to this frequency when plugged in:</Label>
-							<ComboBox Grid.Row="2" Grid.Column="1" Name="DisplayFreqAc" ItemsSource="{Binding Path=Controller.DisplayFrequencyChoices}"
-							          SelectedItem="{Binding Path=Controller.DisplayFrequencyAc}" IsEnabled="{Binding Path=Controller.DisplayAvailable}">
+							<ComboBox Grid.Row="2" Grid.Column="1" Name="DisplayFreqAc"
+							          ItemsSource="{Binding Path=Controller.DisplayFrequencyChoices}"
+							          SelectedItem="{Binding Path=Controller.DisplayFrequencyAc}"
+							          IsEnabled="{Binding Path=Controller.DisplayAvailable}">
 								<ComboBox.ItemTemplate>
 									<DataTemplate>
 										<TextBlock Text="{Binding Converter={StaticResource DispFreqConv}}" />
@@ -229,11 +244,15 @@
 						<Separator />
 
 						<StackPanel Orientation="Horizontal">
-							<CheckBox IsChecked="{Binding Path=Controller.SmartCharge}" ToolTip="No idea what 'smart' means in this context or what difference this makes."
+							<CheckBox IsChecked="{Binding Path=Controller.SmartCharge}"
+							          ToolTip="No idea what 'smart' means in this context or what difference this makes."
 							          Margin="0 0 16 0">
 								"Smart Charge" enabled
 							</CheckBox>
-							<CheckBox IsChecked="{Binding Path=Controller.ChargeStopEnabled}" ToolTip="Tells to battery controller to stop charging at a specific percentage.">Charge stop enabled</CheckBox>
+							<CheckBox IsChecked="{Binding Path=Controller.ChargeStopEnabled}"
+							          ToolTip="Tells to battery controller to stop charging at a specific percentage.">
+								Charge stop enabled
+							</CheckBox>
 						</StackPanel>
 
 						<Label Target="{Binding ElementName=ChargeStop}">
@@ -243,7 +262,8 @@
 								<TextBlock Margin="2 0 0 0">%</TextBlock>
 							</StackPanel>
 						</Label>
-						<Slider Name="ChargeStop" Minimum="1" Maximum="100" IsSnapToTickEnabled="True" Value="{Binding Path=Controller.ChargeStop}" />
+						<Slider Name="ChargeStop" Minimum="1" Maximum="100" IsSnapToTickEnabled="True"
+						        Value="{Binding Path=Controller.ChargeStop}" />
 					</StackPanel>
 				</GroupBox>
 
@@ -256,13 +276,15 @@
 								<ColumnDefinition Width="Auto" />
 							</Grid.ColumnDefinitions>
 
-							<StackPanel Orientation="Horizontal" Grid.Column="0" VerticalAlignment="Center" ToolTip="PWM percentage as reported by the hardware.">
+							<StackPanel Orientation="Horizontal" Grid.Column="0" VerticalAlignment="Center"
+							            ToolTip="PWM percentage as reported by the hardware.">
 								<TextBlock Margin="0 0 5 0">PWM:</TextBlock>
 								<TextBlock Text="{Binding Path=Controller.FanPwm, Mode=OneWay, StringFormat=F1}" />
 								<TextBlock Margin="2 0 0 0">%</TextBlock>
 							</StackPanel>
 
-							<StackPanel Orientation="Horizontal" Grid.Column="1" VerticalAlignment="Center" ToolTip="RPM as reported by the hardware.">
+							<StackPanel Orientation="Horizontal" Grid.Column="1" VerticalAlignment="Center"
+							            ToolTip="RPM as reported by the hardware.">
 								<TextBlock Margin="0 0 5 0">RPM:</TextBlock>
 								<TextBlock Text="{Binding Path=Controller.FanRpm1, Mode=OneWay}" />
 								<TextBlock Margin="5 0 5 0">/</TextBlock>
@@ -272,7 +294,8 @@
 							<StackPanel Orientation="Horizontal" Grid.Column="2" VerticalAlignment="Center"
 							            ToolTip="Alternate profile that is activated when you press the fan Fn key.">
 								<TextBlock Margin="0 0 5 0" VerticalAlignment="Center">Alt. profile</TextBlock>
-								<ComboBox ItemsSource="{Binding Source={local:Enumeration {x:Type local:FanProfile}}}" DisplayMemberPath="Description"
+								<ComboBox ItemsSource="{Binding Source={local:Enumeration {x:Type local:FanProfile}}}"
+								          DisplayMemberPath="Description"
 								          SelectedValue="{Binding Controller.FanProfileAlt}" SelectedValuePath="Value" />
 							</StackPanel>
 						</Grid>
@@ -337,16 +360,20 @@
 							             DockPanel.Dock="Left" Name="FanProfileFixed">
 								Fixed
 							</RadioButton>
-							<Slider Grid.Row="1" Grid.Column="1" Minimum="0" Maximum="1" SmallChange="0.05" LargeChange="0.25" TickPlacement="BottomRight" TickFrequency="0.25"
-							        IsSnapToTickEnabled="False" Value="{Binding Path=Controller.FixedFanSpeed}" IsEnabled="{Binding ElementName=FanProfileFixed, Path=IsChecked}" />
+							<Slider Grid.Row="1" Grid.Column="1" Minimum="0" Maximum="1" SmallChange="0.05" LargeChange="0.25"
+							        TickPlacement="BottomRight" TickFrequency="0.25"
+							        IsSnapToTickEnabled="False" Value="{Binding Path=Controller.FixedFanSpeed}"
+							        IsEnabled="{Binding ElementName=FanProfileFixed, Path=IsChecked}" />
 
 							<RadioButton Grid.Row="2" Grid.Column="0"
 							             IsChecked="{Binding Path=Controller.FanProfile, Converter={StaticResource EnumConv}, ConverterParameter={x:Static local:FanProfile.Auto}}"
 							             DockPanel.Dock="Left" Name="FanProfileAuto">
 								Auto
 							</RadioButton>
-							<Slider Grid.Row="2" Grid.Column="1" Minimum="0" Maximum="1" SmallChange="0.05" LargeChange="0.25" TickPlacement="BottomRight" TickFrequency="0.25"
-							        IsSnapToTickEnabled="False" Value="{Binding Path=Controller.AutoFanAdjust}" IsEnabled="{Binding ElementName=FanProfileAuto, Path=IsChecked}" />
+							<Slider Grid.Row="2" Grid.Column="1" Minimum="0" Maximum="1" SmallChange="0.05" LargeChange="0.25"
+							        TickPlacement="BottomRight" TickFrequency="0.25"
+							        IsSnapToTickEnabled="False" Value="{Binding Path=Controller.AutoFanAdjust}"
+							        IsEnabled="{Binding ElementName=FanProfileAuto, Path=IsChecked}" />
 
 							<RadioButton Grid.Row="3" Grid.Column="0"
 							             IsChecked="{Binding Path=Controller.FanProfile, Converter={StaticResource EnumConv}, ConverterParameter={x:Static local:FanProfile.Custom}}"
@@ -365,7 +392,8 @@
 							             ToolTip="AeroCtl-controlled fan curve that uses the 'Fixed' fan setting under the hood. Completely customizable curve with interpolation and some additional settings. Only works when AeroCtl is running, though.">
 								Custom (software)
 							</RadioButton>
-							<StackPanel Grid.Row="4" Grid.Column="1" Orientation="Horizontal" IsEnabled="{Binding ElementName=FanProfileSoftware, Path=IsChecked}">
+							<StackPanel Grid.Row="4" Grid.Column="1" Orientation="Horizontal"
+							            IsEnabled="{Binding ElementName=FanProfileSoftware, Path=IsChecked}">
 								<Button Width="90" Height="23" HorizontalAlignment="Left" Click="onEditSwCurveClicked" Margin="0 0 2 0">Edit Curve</Button>
 								<Button Width="90" Height="23" Click="onEditSwConfigClicked">Config</Button>
 							</StackPanel>
