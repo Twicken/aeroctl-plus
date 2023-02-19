@@ -18,6 +18,5 @@ public interface IBatteryController
 	ValueTask SetSmargeChargeAsync(bool enabled);
 
 	ValueTask<int?> GetHealthAsync();
-	ValueTask<int> GetCyclesAsync();
+	ValueTask<int?> GetCyclesAsync();
 }
-
