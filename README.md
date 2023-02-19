@@ -2,18 +2,18 @@
 
 This is a replacement for the Gigabyte "SmartManager" and/or "ControlCenter" found on the Gigabyte AERO series of notebooks. These apps can not simply be uninstalled without losing some functionality, such as Fn key support (Wifi toggle, display brightness, ...). Since these programs contain a lot of bloat and even require Intel XTU to be running at all times, and are generally pretty bad (how did they even pass QA with typos all over the place?), there was a need to replace them with something minimalist that covers everything not already covered by either standard Windows settings or dedicated tools like ThrottleStop, HWiNFO, etc. It currently implements:
 
-* Querying system information such as Model/SKU strings, BIOS/firmware versions and CPU/GPU temperature
-* Changing display brightness
+* Querying system information such as Model/SKU strings, BIOS/firmware versions and CPU/GPU temperature.
+* Changing display brightness.
 * Querying battery information and setting the charging policy / charge stop.
-* Fan info and control, including all hardware modes present in the ControlCenter and a fully customizable software fan controller
-* Handling all the non-standard Fn keys such as wifi, touchpad and fan toggle
-* Keyboard RGB LED control, albeit without a fancy UI
-* GPU boost settings on the 2019 AERO (SKU P75*)
+* Fan info and control, including all hardware modes present in the ControlCenter and a fully customizable software fan controller.
+* Handling all the non-standard Fn keys such as wifi, touchpad and fan toggle.
+* Keyboard RGB LED control, albeit without a fancy UI (see `Samples` folder if you're interested in making a custom effect).
+* GPU boost settings on the 2019 AERO (SKU P75*) and newer.
 
 It does not do:
-* Overclocking/undervolting
+* Overclocking/undervolting. Use Intel XTU or ThrottleStop.
 * Managing power plans, just use the Windows UI.
-* Whatever that "Azure AI" nonsense is
+* Whatever that "Azure AI" nonsense is.
 * Updating BIOS, keyboard controller firmware or any other driver. You can actually download these yourself (the ControlCenter does nothing else anyway), they contain a standard setup executable that can be run standalone.
 * Applying display color management profiles. Again, you can do this yourself by installing the `.icc` files for your model found in the ControlCenter installation directory via the standard Windows color management tool. It even shows them all in a handy dropdown in the usual Windows display settings.
 * Fancy UI for customizing the keyboard RGB LEDs. Pull requests welcome. Otherwise just create your own little program, see the Samples directory.
@@ -62,6 +62,7 @@ Reports by users having a good experience.
 * Aero 15-YB
 * Aero 15-KB
 * Aero 16-YE5
+* Aero 16 XE4
 
 ### Negative feedback
 
@@ -72,4 +73,4 @@ Laptops with open issues or other reports of limited functionality.
 
 ## License
 
-GPLv3
+[GPLv3](https://gitlab.com/wtwrp/aeroctl/-/blob/master/LICENSE)
