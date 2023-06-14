@@ -64,6 +64,7 @@ Reports by users having a good experience.
 * Aero 15-XD
 * Aero 16-YE5
 * Aero 16-XE4
+* Aero 17-SA
 
 ### Negative feedback
 
