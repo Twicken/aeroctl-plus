@@ -83,7 +83,7 @@ public class KeyboardController : IKeyboardController, IDisposable
 		using SetupDiDestroyDeviceInfoListSafeHandle classDevs = PInvoke.SetupDiGetClassDevs(hidGuid, null, HWND.Null, PInvoke.DIGCF_DEVICEINTERFACE | PInvoke.DIGCF_PRESENT);
 		try
 		{
-			const int bufSize = 256;
+			const int bufSize = 1024;
 			Span<byte> buf = stackalloc byte[4 + bufSize];
 			fixed (byte* bufPtr = buf)
 			{
@@ -91,7 +91,7 @@ public class KeyboardController : IKeyboardController, IDisposable
 				detailData->cbSize = IntPtr.Size == 8 ? 8U : (uint)(4 + Marshal.SystemDefaultCharSize);
 
 				// Enumerate HID devices.
-				for (uint index = 0; ; ++index)
+				for (uint index = 0;; ++index)
 				{
 					SP_DEVICE_INTERFACE_DATA deviceInterfaceData = new SP_DEVICE_INTERFACE_DATA { cbSize = (uint)Marshal.SizeOf<SP_DEVICE_INTERFACE_DATA>() };
 					if (!PInvoke.SetupDiEnumDeviceInterfaces(classDevs, null, hidGuid, index, ref deviceInterfaceData))
@@ -124,7 +124,7 @@ public class KeyboardController : IKeyboardController, IDisposable
 
 					// Match against Gigabyte keyboard product IDs.
 					if (!supportedKeyboards.TryGetValue(attributes.VendorID, out ushort[] pids) ||
-						!pids.Contains(attributes.ProductID))
+					    !pids.Contains(attributes.ProductID))
 					{
 						devHandle.Dispose();
 						continue;
@@ -157,7 +157,7 @@ public class KeyboardController : IKeyboardController, IDisposable
 					devs.Add(dev);
 
 					// Find RGB controller.
-					if (caps.UsagePage == 0xFF01 && caps.Usage == 1 && caps.FeatureReportByteLength == 9)
+					if (caps is { UsagePage: 0xFF01, Usage: 1, FeatureReportByteLength: 9 })
 					{
 						this.Rgb = new Ite829XRgbController(dev);
 					}

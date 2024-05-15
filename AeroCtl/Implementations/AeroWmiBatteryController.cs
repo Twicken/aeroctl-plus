@@ -14,6 +14,7 @@ public class AeroWmiBatteryController : IBatteryController
 {
 	private readonly AeroWmi wmi;
 	private bool healthSupported = true;
+	private bool cyclesSupported = true;
 
 	public BatteryState State
 	{
@@ -139,11 +140,21 @@ public class AeroWmiBatteryController : IBatteryController
 		}
 	}
 
-	public async ValueTask<int> GetCyclesAsync()
+	public async ValueTask<int?> GetCyclesAsync()
 	{
-		int v1 = await this.wmi.InvokeGetAsync<ushort>("getBattCyc");
-		int v2 = await this.wmi.InvokeGetAsync<ushort>("getBattCyc1");
+		if (!this.cyclesSupported)
+			return null;
 
-		return Math.Max(v1, v2);
+		try
+		{
+			int v1 = await this.wmi.InvokeGetAsync<ushort>("getBattCyc");
+			int v2 = await this.wmi.InvokeGetAsync<ushort>("getBattCyc1");
+			return Math.Max(v1, v2);
+		}
+		catch (ManagementException)
+		{
+			this.cyclesSupported = false;
+			return null;
+		}
 	}
 }

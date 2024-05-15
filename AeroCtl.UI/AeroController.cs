@@ -406,9 +406,9 @@ public class AeroController : INotifyPropertyChanged
 
 	#region BatteryCycles
 
-	private int batteryCycles;
+	private int? batteryCycles;
 
-	public int BatteryCycles
+	public int? BatteryCycles
 	{
 		get => this.batteryCycles;
 		private set

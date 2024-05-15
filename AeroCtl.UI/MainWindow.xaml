@@ -117,11 +117,6 @@
 									          ToolTip="Seems to overclock the GPU a little.">
 										GPU boost / OC
 									</CheckBox>
-									<CheckBox IsChecked="{Binding Controller.GpuThermalTarget}"
-									          IsEnabled="{Binding Controller.GpuThermalTargetSupported}"
-									          ToolTip="No idea what exactly this does. Turns the fans off for a second.">
-										GPU thermal target
-									</CheckBox>
 									<CheckBox IsChecked="{Binding Controller.GpuPowerConfig}"
 									          IsEnabled="{Binding Controller.GpuPowerConfigSupported}" ToolTip="+10W TDP.">
 										GPU power config
@@ -130,6 +125,11 @@
 									          IsEnabled="{Binding Controller.GpuDynamicBoostSupported}"
 									          ToolTip="GPU dynamic TDP depends on CPU TDP.">
 										GPU dynamic boost
+									</CheckBox>
+									<CheckBox IsChecked="{Binding Controller.GpuThermalTarget}"
+									          IsEnabled="{Binding Controller.GpuThermalTargetSupported}"
+									          ToolTip="Limits CPU (and possibly GPU) power and turns off fans if they are below some thermal threshold (about 55°C).">
+										Aggressive thermal target
 									</CheckBox>
 								</StackPanel>
 								<StackPanel Margin="0 0 16 0">
