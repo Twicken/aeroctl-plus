@@ -14,10 +14,8 @@ namespace AeroCtl;
 /// <summary>
 /// Controls the built-in display.
 /// </summary>
-public class AeroWmiDisplayController : IDisplayController
+public class AeroWmiDisplayController(AeroWmi wmi) : IDisplayController
 {
-	private readonly AeroWmi wmi;
-
 	// https://docs.microsoft.com/en-us/windows-hardware/customize/power-settings/display-settings-display-brightness-level
 	private static readonly Guid VIDEONORMALLEVEL = new("aded5e82-b909-4619-9949-f5d71dac0bcb");
 
@@ -39,16 +37,11 @@ public class AeroWmiDisplayController : IDisplayController
 		}
 	}
 
-	public AeroWmiDisplayController(AeroWmi wmi)
-	{
-		this.wmi = wmi;
-	}
-
 	public async Task<bool> ToggleScreenAsync()
 	{
 		try
 		{
-			await this.wmi.InvokeSetAsync<byte>("SetBrightnessOff", 1);
+			await wmi.InvokeSetAsync<byte>("SetBrightnessOff", 1);
 			return true;
 		}
 		catch (ManagementException ex) when (ex.ErrorCode == ManagementStatus.InvalidObject)
@@ -61,7 +54,7 @@ public class AeroWmiDisplayController : IDisplayController
 
 	public async Task<LidStatus> GetLidStatus()
 	{
-		byte val = await this.wmi.InvokeGetAsync<byte>("GetLid1Status");
+		byte val = await wmi.InvokeGetAsync<byte>("GetLid1Status");
 
 		if (val == 0)
 			return LidStatus.Closed;

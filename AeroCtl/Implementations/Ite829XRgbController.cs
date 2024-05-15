@@ -10,9 +10,8 @@ namespace AeroCtl;
 /// Implements logic to talk with the USB HID device that controls keyboard LEDs.
 /// The chip appears to be called "ITE8298" according to its firmware blob.
 /// </summary>
-public class Ite829XRgbController : IRgbController
+public class Ite829XRgbController(HidDevice device) : IRgbController
 {
-	private readonly HidDevice device;
 	private const int defaultWait = 1;
 
 	/// <summary>
@@ -53,11 +52,6 @@ public class Ite829XRgbController : IRgbController
 		0x00, 0x00, 0x58, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x57, 0x00, 0x00, 0x00, 0x00, 0x00,
 		0x00, 0x00, 0x56, 0x00, 0x00, 0x00, 0x4D, 0x00, 0x00, 0x00, 0x58, 0x00, 0x00, 0x00, 0x00, 0x00,
 	};
-
-	public Ite829XRgbController(HidDevice device)
-	{
-		this.device = device;
-	}
 
 	public async ValueTask<Version> GetFirmwareVersionAsync()
 	{
@@ -109,8 +103,8 @@ public class Ite829XRgbController : IRgbController
 		for (int i = 0; i < 8; ++i)
 		{
 			keyMatrix.Span.Slice(i * 64, 64).CopyTo(new Span<byte>(temp, 1, 64));
-			this.device.Stream.Write(temp, 0, temp.Length);
-			this.device.Stream.Flush();
+			device.Stream.Write(temp, 0, temp.Length);
+			device.Stream.Flush();
 		}
 
 		return default;
@@ -129,7 +123,7 @@ public class Ite829XRgbController : IRgbController
 
 		for (int i = 0; i < 8; ++i)
 		{
-			this.device.Stream.Read(temp, 0, temp.Length);
+			device.Stream.Read(temp, 0, temp.Length);
 			new Span<byte>(temp, 1, 64).CopyTo(keyMatrix.Span.Slice(i * 64, 64));
 		}
 	}
@@ -144,8 +138,8 @@ public class Ite829XRgbController : IRgbController
 		for (int i = 0; i < 8; ++i)
 		{
 			image.Span.Slice(i * 64, 64).CopyTo(new Span<byte>(temp, 1, 64));
-			this.device.Stream.Write(temp, 0, temp.Length);
-			this.device.Stream.Flush();
+			device.Stream.Write(temp, 0, temp.Length);
+			device.Stream.Flush();
 			//await Task.Delay(defaultWait);
 		}
 
@@ -160,7 +154,7 @@ public class Ite829XRgbController : IRgbController
 
 		for (int i = 0; i < 8; ++i)
 		{
-			this.device.Stream.Read(temp, 0, temp.Length);
+			device.Stream.Read(temp, 0, temp.Length);
 			new Span<byte>(temp, 1, 64).CopyTo(image.Span.Slice(i * 64, 64));
 		}
 	}
@@ -193,7 +187,7 @@ public class Ite829XRgbController : IRgbController
 		{
 			fixed (byte* bufPtr = buf)
 			{
-				if (!PInvoke.HidD_SetFeature(this.device.Handle, bufPtr, 9))
+				if (!PInvoke.HidD_SetFeature(device.Handle, bufPtr, 9))
 					throw new Win32Exception(Marshal.GetLastWin32Error());
 			}
 		}
@@ -207,7 +201,7 @@ public class Ite829XRgbController : IRgbController
 		{
 			fixed (byte* bufPtr = buf)
 			{
-				if (!PInvoke.HidD_GetFeature(this.device.Handle, bufPtr, 9))
+				if (!PInvoke.HidD_GetFeature(device.Handle, bufPtr, 9))
 					throw new Win32Exception(Marshal.GetLastWin32Error());
 			}
 		}
