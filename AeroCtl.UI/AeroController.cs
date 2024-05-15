@@ -282,6 +282,50 @@ public class AeroController : INotifyPropertyChanged
 
 	#endregion
 
+	#region SleepUsbCharge
+
+	private bool? sleepUsbCharge;
+
+	public bool? SleepUsbCharge
+	{
+		get => this.sleepUsbCharge;
+		set
+		{
+			this.sleepUsbCharge = value;
+			this.OnPropertyChanged();
+
+			if (this.updating.Value) return;
+			if (!value.HasValue) return;
+
+			bool en = value.Value;
+			this.updates.Enqueue(async () => await this.Aero.SetSleepUsbCharge(en));
+		}
+	}
+
+	#endregion
+
+	#region HibernationUsbCharge
+
+	private bool? hibernationUsbCharge;
+
+	public bool? HibernationUsbCharge
+	{
+		get => this.hibernationUsbCharge;
+		set
+		{
+			this.hibernationUsbCharge = value;
+			this.OnPropertyChanged();
+
+			if (this.updating.Value) return;
+			if (!value.HasValue) return;
+
+			bool en = value.Value;
+			this.updates.Enqueue(async () => await this.Aero.SetHibernationUsbCharge(en));
+		}
+	}
+
+	#endregion
+
 	#region BluetoothEnabled
 
 	private bool bluetoothEnabled;
@@ -1100,6 +1144,8 @@ public class AeroController : INotifyPropertyChanged
 				this.WifiEnabled = await this.Aero.GetWifiEnabledAsync();
 				this.BluetoothEnabled = await this.Aero.Bluetooth.GetEnabledAsync();
 				this.CameraEnabled = await this.Aero.GetCameraEnabledAsync();
+				this.SleepUsbCharge = await this.Aero.GetSleepUsbCharge();
+				this.HibernationUsbCharge = await this.Aero.GetHibernationUsbCharge();
 			}
 
 			if (mode >= UpdateMode.Normal || this.fanProfile == FanProfile.Software)

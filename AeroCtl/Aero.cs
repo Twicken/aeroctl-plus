@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Management;
 using System.Threading.Tasks;
 using ManagedNativeWifi;
 
@@ -130,10 +131,6 @@ public class Aero : IDisposable
 
 	#endregion
 
-	#region Constructors
-
-	#endregion
-
 	#region Methods
 
 	public ValueTask<bool?> GetWifiEnabledAsync()
@@ -169,6 +166,38 @@ public class Aero : IDisposable
 	public async ValueTask SetCameraEnabledAsync(bool enabled)
 	{
 		await this.wmi.InvokeSetAsync("SetCamera", enabled ? (byte)1 : (byte)0);
+	}
+
+	public async ValueTask<bool> GetSleepUsbCharge()
+	{
+		return await this.wmi.InvokeGetAsync<byte>("GetSleepUSBCharge") != 0;
+	}
+
+	public async ValueTask SetSleepUsbCharge(bool enabled)
+	{
+		try
+		{
+			await this.wmi.InvokeSetAsync("SetSleepUSBCharge", enabled ? (byte)1 : (byte)0);
+		}
+		catch (ManagementException) // Always thrown by design.
+		{
+		}
+	}
+
+	public async ValueTask<bool> GetHibernationUsbCharge()
+	{
+		return await this.wmi.InvokeGetAsync<byte>("GetHibernationUSBCharge") != 0;
+	}
+
+	public async ValueTask SetHibernationUsbCharge(bool enabled)
+	{
+		try
+		{
+			await this.wmi.InvokeSetAsync("SetHibernationUSBCharge", enabled ? (byte)1 : (byte)0);
+		}
+		catch (ManagementException) // Always thrown by design.
+		{
+		}
 	}
 
 	public void Dispose()
