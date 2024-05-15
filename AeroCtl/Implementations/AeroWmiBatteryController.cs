@@ -10,9 +10,8 @@ namespace AeroCtl;
 /// <summary>
 /// Laptop battery controller
 /// </summary>
-public class AeroWmiBatteryController : IBatteryController
+public class AeroWmiBatteryController(AeroWmi wmi) : IBatteryController
 {
-	private readonly AeroWmi wmi;
 	private bool healthSupported = true;
 	private bool cyclesSupported = true;
 
@@ -37,11 +36,6 @@ public class AeroWmiBatteryController : IBatteryController
 		}
 	}
 
-	public AeroWmiBatteryController(AeroWmi wmi)
-	{
-		this.wmi = wmi;
-	}
-
 	/// <summary>
 	/// Returns the current battery status.
 	/// </summary>
@@ -50,15 +44,24 @@ public class AeroWmiBatteryController : IBatteryController
 	{
 		return await Task.Run(() =>
 		{
-			ManagementObject batt = new ManagementObjectSearcher("root\\CIMV2", "SELECT * FROM Win32_Battery")
-				.Get()
-				.OfType<ManagementObject>()
-				.FirstOrDefault();
+			ManagementObject batt, status;
+			try
+			{
+				batt = new ManagementObjectSearcher("root\\CIMV2", "SELECT * FROM Win32_Battery")
+					.Get()
+					.OfType<ManagementObject>()
+					.FirstOrDefault();
 
-			ManagementObject status = new ManagementObjectSearcher("root\\WMI", "SELECT * FROM BatteryStatus")
-				.Get()
-				.OfType<ManagementObject>()
-				.FirstOrDefault();
+				status = new ManagementObjectSearcher("root\\WMI", "SELECT * FROM BatteryStatus")
+					.Get()
+					.OfType<ManagementObject>()
+					.FirstOrDefault();
+			}
+			catch (ManagementException ex) when (ex.ErrorCode == ManagementStatus.CallCanceled)
+			{
+				// Fixes https://gitlab.com/wtwrp/aeroctl/-/issues/70
+				return new BatteryStatus();
+			}
 
 			int percent = 0;
 			double charge = 0;
@@ -66,26 +69,23 @@ public class AeroWmiBatteryController : IBatteryController
 			double dischargeRate = 0;
 			double voltage = 0;
 
-			if (batt != null)
-			{
-				if (batt["EstimatedChargeRemaining"] is ushort v)
-					percent = v;
-			}
+			if (batt?["EstimatedChargeRemaining"] is ushort v)
+				percent = v;
 
-			if (status != null)
-			{
-				if (status.GetPropertyValue("RemainingCapacity") is uint v1 && v1 != uint.MaxValue)
-					charge = v1 / 1000.0;
+			if (status == null)
+				return new BatteryStatus();
 
-				if (status.GetPropertyValue("ChargeRate") is int v2)
-					chargeRate = v2 / 1000.0;
+			if (status.GetPropertyValue("RemainingCapacity") is uint v1 && v1 != uint.MaxValue)
+				charge = v1 / 1000.0;
 
-				if (status.GetPropertyValue("DischargeRate") is int v3 && v3 != int.MinValue)
-					dischargeRate = v3 / 1000.0;
+			if (status.GetPropertyValue("ChargeRate") is int v2)
+				chargeRate = v2 / 1000.0;
 
-				if (status.GetPropertyValue("Voltage") is uint v4 && v4 != uint.MaxValue)
-					voltage = v4 / 1000.0;
-			}
+			if (status.GetPropertyValue("DischargeRate") is int v3 && v3 != int.MinValue)
+				dischargeRate = v3 / 1000.0;
+
+			if (status.GetPropertyValue("Voltage") is uint v4 && v4 != uint.MaxValue)
+				voltage = v4 / 1000.0;
 
 			return new BatteryStatus(charge, percent, chargeRate, dischargeRate, voltage);
 		});
@@ -93,17 +93,17 @@ public class AeroWmiBatteryController : IBatteryController
 
 	public async ValueTask<ChargePolicy> GetChargePolicyAsync()
 	{
-		return (ChargePolicy)await this.wmi.InvokeGetAsync<ushort>("GetChargePolicy");
+		return (ChargePolicy)await wmi.InvokeGetAsync<ushort>("GetChargePolicy");
 	}
 
 	public async ValueTask SetChargePolicyAsync(ChargePolicy policy)
 	{
-		await this.wmi.InvokeSetAsync("SetChargePolicy", (byte)policy);
+		await wmi.InvokeSetAsync("SetChargePolicy", (byte)policy);
 	}
 
 	public async ValueTask<int> GetChargeStopAsync()
 	{
-		return await this.wmi.InvokeGetAsync<ushort>("GetChargeStop");
+		return await wmi.InvokeGetAsync<ushort>("GetChargeStop");
 	}
 
 	public async ValueTask SetChargeStopAsync(int percent)
@@ -111,17 +111,17 @@ public class AeroWmiBatteryController : IBatteryController
 		if (percent is <= 0 or > 100)
 			throw new ArgumentOutOfRangeException(nameof(percent));
 
-		await this.wmi.InvokeSetAsync("SetChargeStop", (byte)percent);
+		await wmi.InvokeSetAsync("SetChargeStop", (byte)percent);
 	}
 
 	public async ValueTask<bool> GetSmartChargeAsync()
 	{
-		return await this.wmi.InvokeGetAsync<byte>("GetSmartCharge") != 0;
+		return await wmi.InvokeGetAsync<byte>("GetSmartCharge") != 0;
 	}
 
 	public async ValueTask SetSmargeChargeAsync(bool enabled)
 	{
-		await this.wmi.InvokeSetAsync("SetSmartCharge", enabled ? (byte)1 : (byte)0);
+		await wmi.InvokeSetAsync("SetSmartCharge", enabled ? (byte)1 : (byte)0);
 	}
 
 	public async ValueTask<int?> GetHealthAsync()
@@ -131,7 +131,7 @@ public class AeroWmiBatteryController : IBatteryController
 
 		try
 		{
-			return await this.wmi.InvokeGetAsync<byte>("GetBatteryHealth");
+			return await wmi.InvokeGetAsync<byte>("GetBatteryHealth");
 		}
 		catch (ManagementException)
 		{
@@ -147,8 +147,8 @@ public class AeroWmiBatteryController : IBatteryController
 
 		try
 		{
-			int v1 = await this.wmi.InvokeGetAsync<ushort>("getBattCyc");
-			int v2 = await this.wmi.InvokeGetAsync<ushort>("getBattCyc1");
+			int v1 = await wmi.InvokeGetAsync<ushort>("getBattCyc");
+			int v2 = await wmi.InvokeGetAsync<ushort>("getBattCyc1");
 			return Math.Max(v1, v2);
 		}
 		catch (ManagementException)
