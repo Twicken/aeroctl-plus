@@ -1,6 +1,4 @@
-﻿using System;
-
-namespace AeroCtl;
+﻿namespace AeroCtl;
 
 /// <summary>
 /// Represents a point on a fan curve.

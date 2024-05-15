@@ -100,7 +100,7 @@ public partial class FanCurveEditor : Window
 				this.canvas.Children.Remove(el);
 		}
 
-		this.graphElements = new List<UIElement>();
+		this.graphElements = [];
 
 		this.Points = new FanGraphPoint[this.Curve.Count];
 		for (int i = 0; i < this.Points.Length; ++i)

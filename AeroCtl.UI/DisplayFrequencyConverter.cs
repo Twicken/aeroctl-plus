@@ -8,15 +8,12 @@ public class DisplayFrequencyConverter : IValueConverter
 {
 	public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
 	{
-		if (value is uint v)
-		{
-			if (v == 0)
-				return "No change";
+		if (value is not uint v)
+			return "?";
 
-			return $"{v} Hz";
-		}
-
-		return "?";
+		return v == 0
+			? "No change"
+			: $"{v} Hz";
 	}
 
 	public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)

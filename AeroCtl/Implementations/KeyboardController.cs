@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Linq;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Windows.Win32;
@@ -33,16 +32,14 @@ public class KeyboardController : IKeyboardController, IDisposable
 	{
 		{
 			0x04D9,
-			new ushort[]
-			{
+			[
 				0x8008
-			}
+			]
 		},
 		{
 			// This is likely the ITE-829x device.
 			0x1044,
-			new ushort[]
-			{
+			[
 				0x7A38, // Japan variant (?)
 				0x7A39,
 				0x7A3A,
@@ -53,7 +50,7 @@ public class KeyboardController : IKeyboardController, IDisposable
 				0x7A3D,
 				0x7A3E,
 				0x7A3F // US variant (?)
-			}
+			]
 		}
 	};
 
@@ -78,7 +75,7 @@ public class KeyboardController : IKeyboardController, IDisposable
 		// Get HID GUID.
 		PInvoke.HidD_GetHidGuid(out Guid hidGuid);
 
-		List<HidDevice> devs = new();
+		List<HidDevice> devs = [];
 
 		using SetupDiDestroyDeviceInfoListSafeHandle classDevs = PInvoke.SetupDiGetClassDevs(hidGuid, null, HWND.Null, PInvoke.DIGCF_DEVICEINTERFACE | PInvoke.DIGCF_PRESENT);
 		try

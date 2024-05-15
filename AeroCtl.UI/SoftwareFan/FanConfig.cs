@@ -111,7 +111,7 @@ public class FanConfig : INotifyPropertyChanged
 
 	public FanConfig()
 	{
-		this.Curve = ImmutableArray.Create(new FanPoint(0.0, 0.0), new FanPoint(100.0, 1.0));
+		this.Curve = [new FanPoint(0.0, 0.0), new FanPoint(100.0, 1.0)];
 		this.Interval = TimeSpan.FromSeconds(1.0 / 3.0);
 		this.RampUpSpeed = 0.10;
 		this.RampDownSpeed = 0.03;
@@ -129,7 +129,7 @@ public class FanConfig : INotifyPropertyChanged
 
 	public JsonObject ToJson()
 	{
-		JsonArray curve = new JsonArray();
+		JsonArray curve = [];
 		foreach (FanPoint p in this.Curve)
 		{
 			curve.Add(new JsonObject()

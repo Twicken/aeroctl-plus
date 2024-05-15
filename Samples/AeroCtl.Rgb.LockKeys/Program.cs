@@ -122,11 +122,11 @@ internal static class Effect
 	private const int numLockKey = 100;
 
 	private static readonly int[] numPadKeys =
-	{
+	[
 		97, 98, 99,
 		102, 103, 104, 105,
-		108, 109, 110, 111,
-	};
+		108, 109, 110, 111
+	];
 
 	/// <summary>
 	/// Update state and apply.

@@ -118,7 +118,7 @@ public class AeroWmiDisplayController : IDisplayController
 		if (!PInvoke.EnumDisplaySettings(devName, ENUM_DISPLAY_SETTINGS_MODE.ENUM_CURRENT_SETTINGS, ref current))
 			yield break;
 
-		HashSet<uint> returnedHz = new();
+		HashSet<uint> returnedHz = [];
 
 		for (int j = 0; ; ++j)
 		{

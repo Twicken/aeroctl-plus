@@ -9,7 +9,7 @@ public class BooleanVisibilityConverter : IValueConverter
 {
 	public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
 	{
-		if (value is bool b && b)
+		if (value is true)
 			return Visibility.Visible;
 
 		return Visibility.Collapsed;
@@ -17,7 +17,7 @@ public class BooleanVisibilityConverter : IValueConverter
 
 	public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
 	{
-		if (value is Visibility v && v == Visibility.Visible)
+		if (value is Visibility.Visible)
 			return true;
 
 		return false;

@@ -17,9 +17,9 @@ public class EnumerationExtension : MarkupExtension
 			if (this.enumType == value)
 				return;
 
-			Type enumType = Nullable.GetUnderlyingType(value) ?? value;
+			Type t = Nullable.GetUnderlyingType(value) ?? value;
 
-			if (enumType.IsEnum == false)
+			if (t.IsEnum == false)
 				throw new ArgumentException("Type must be an Enum.");
 
 			this.enumType = value;

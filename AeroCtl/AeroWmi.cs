@@ -154,7 +154,7 @@ public class AeroWmi : IDisposable
 		if (win32Bios != null)
 		{
 			this.serialNumber = (string)win32Bios["SerialNumber"];
-			this.biosVersions = ((string[])win32Bios["BIOSVersion"]).ToImmutableArray();
+			this.biosVersions = [..((string[])win32Bios["BIOSVersion"])];
 		}
 
 		if (win32ComputerSystem != null)

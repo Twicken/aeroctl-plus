@@ -1,8 +1,8 @@
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
 	<PropertyGroup>
-		<TargetFramework>net6.0-windows</TargetFramework>
+		<TargetFramework>net8.0-windows</TargetFramework>
 
-		<LangVersion>10.0</LangVersion>
+		<LangVersion>latest</LangVersion>
 		<PlatformTarget>x64</PlatformTarget>
 		<DebugType>embedded</DebugType>
 
@@ -13,15 +13,15 @@
 		<AllowUnsafeBlocks>True</AllowUnsafeBlocks>
 		<PreserveCompilationContext>false</PreserveCompilationContext>
 
-		<Copyright>Copyright © WTWRP 2022</Copyright>
+		<Copyright>Copyright © 2019-2024 WTWRP</Copyright>
 	</PropertyGroup>
 
 	<ItemGroup>
-		<Compile Include="$(MSBuildThisFileDirectory)\SemVer.cs" Link="Properties\SemVer.cs"/>
+		<Compile Include="$(MSBuildThisFileDirectory)\SemVer.cs" Link="Properties\SemVer.cs" />
 	</ItemGroup>
 
 	<ItemGroup>
-		<None Remove="*.DotSettings"/>
+		<None Remove="*.DotSettings" />
 	</ItemGroup>
 
 	<ItemGroup>

@@ -2,12 +2,7 @@
 
 namespace AeroCtl;
 
-public class FnKeyEventArgs : EventArgs
+public class FnKeyEventArgs(FnKey key) : EventArgs
 {
-	public FnKey Key { get; }
-
-	public FnKeyEventArgs(FnKey key)
-	{
-		this.Key = key;
-	}
+	public FnKey Key { get; } = key;
 }
