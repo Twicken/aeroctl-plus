@@ -90,6 +90,11 @@
 							        ToolTip="Issues a hardware reset to the keyboard controller. Sometimes the firmware seems to break, in which case this button usually fixes it.">
 								Reset keyboard
 							</Button>
+							<Button DockPanel.Dock="Right" Click="onKeyboardRgbClicked"
+							        ToolTip="Sets the keyboard RGB color. Note: This sets the raw RGB values of the LEDs, which are not calibrated (e.g. selecting white does not necessarily look white)."
+							        IsEnabled="{Binding Path=Controller.RgbControlAvailable, Mode=OneWay}">
+								Set RGB
+							</Button>
 							<TextBox IsReadOnly="True" Text="{Binding Path=Controller.KeyboardFwVersion, Mode=OneWay}" />
 						</DockPanel>
 

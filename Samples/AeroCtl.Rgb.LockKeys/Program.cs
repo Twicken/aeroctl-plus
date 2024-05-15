@@ -236,7 +236,7 @@ internal static class Effect
 		// In that case it will exit the inner loop in order to try again.
 		try
 		{
-			// Read current brightness from controller. This can be changed independently from this app by the user through
+			// Read current brightness from controller. This can be changed independently of this app by the user through
 			// the keyboard brightness shortcut (Fn + Space).
 			int brightness = (await rgb.GetEffectAsync()).Brightness;
 

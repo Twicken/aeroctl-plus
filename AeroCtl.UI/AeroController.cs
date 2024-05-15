@@ -988,6 +988,12 @@ public class AeroController : INotifyPropertyChanged
 
 	#endregion
 
+	#region RgbControlAvailable
+
+	public bool RgbControlAvailable => this.Aero.Keyboard.Rgb != null;
+
+	#endregion
+
 	#region Constructors
 
 	public AeroController(Aero aero)
