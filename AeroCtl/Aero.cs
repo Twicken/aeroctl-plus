@@ -168,9 +168,16 @@ public class Aero : IDisposable
 		await this.wmi.InvokeSetAsync("SetCamera", enabled ? (byte)1 : (byte)0);
 	}
 
-	public async ValueTask<bool> GetSleepUsbCharge()
+	public async ValueTask<bool?> GetSleepUsbCharge()
 	{
-		return await this.wmi.InvokeGetAsync<byte>("GetSleepUSBCharge") != 0;
+		try
+		{
+			return await this.wmi.InvokeGetAsync<byte>("GetSleepUSBCharge") != 0;
+		}
+		catch (ManagementException) // Not supported on some models.
+		{
+			return null;
+		}
 	}
 
 	public async ValueTask SetSleepUsbCharge(bool enabled)
@@ -184,9 +191,16 @@ public class Aero : IDisposable
 		}
 	}
 
-	public async ValueTask<bool> GetHibernationUsbCharge()
+	public async ValueTask<bool?> GetHibernationUsbCharge()
 	{
-		return await this.wmi.InvokeGetAsync<byte>("GetHibernationUSBCharge") != 0;
+		try
+		{
+			return await this.wmi.InvokeGetAsync<byte>("GetHibernationUSBCharge") != 0;
+		}
+		catch (ManagementException) // Not supported on some models.
+		{
+			return null;
+		}
 	}
 
 	public async ValueTask SetHibernationUsbCharge(bool enabled)

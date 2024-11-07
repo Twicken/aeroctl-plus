@@ -139,10 +139,12 @@
 								</StackPanel>
 								<StackPanel Margin="0 0 16 0">
 									<CheckBox IsChecked="{Binding Controller.SleepUsbCharge}"
+									          IsEnabled="{Binding Controller.SleepUsbChargeSupported}"
 									          ToolTip="Enables USB charging when the device is sleeping (suspend to RAM). Might not work on all models.">
 										Sleep USB charge
 									</CheckBox>
 									<CheckBox IsChecked="{Binding Controller.HibernationUsbCharge}"
+									          IsEnabled="{Binding Controller.HibernationUsbChargeSupported}"
 									          ToolTip="Enables USB charging when the device is hibernating (suspend to disk). Might not work on all models.">
 										Hibernation USB charge
 									</CheckBox>
