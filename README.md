@@ -65,13 +65,17 @@ Reports by users having a good experience.
 * Aero 16-YE5
 * Aero 16-XE4
 * Aero 17-SA
+* Aorus 15P-XD (#85)
 
 ### Negative feedback
 
 Laptops with open issues or other reports of limited functionality.
 
-* Aorus 15G-YB
-* Aorus 15G-KB
+* Aorus 15-SA, -X9 (#46)
+* Aorus 15G-YB, -KB, -WB (#4)
+* Aorus 15P (#49)
+* Aorus 15 XE5 (#82)
+* Aorus 17G-KD (#26)
 
 ## License
 
