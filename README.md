@@ -58,13 +58,9 @@ These laptops have been fully tested by the development team.
 
 Reports by users having a good experience.
 
-* Aero 15-YA
-* Aero 15-YB
-* Aero 15-KB
-* Aero 15-XD
-* Aero 16-YE5
-* Aero 16-XE4
-* Aero 17-SA
+* Aero 15-YA, -YB, -KB, -KD (#27), -XD (#67), -X9 (#40)
+* Aero 16-YE5 (#81), -XE4 (#56)
+* Aero 17-SA (#71)
 * Aorus 15P-XD (#85)
 
 ### Negative feedback
