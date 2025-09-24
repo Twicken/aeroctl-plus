@@ -1,5 +1,5 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
-	<Import Project= "..\Common.targets" />
+	<Import Project="..\Common.targets"/>
 
 	<PropertyGroup>
 		<OutputType>WinExe</OutputType>
@@ -23,11 +23,11 @@
 	</PropertyGroup>
 
 	<ItemGroup>
-		<ProjectReference Include="..\AeroCtl\AeroCtl.csproj" />
+		<ProjectReference Include="..\AeroCtl\AeroCtl.csproj"/>
 	</ItemGroup>
 
 	<ItemGroup>
-		<None Remove="Main.ico" />
-		<EmbeddedResource Include="Main.ico" />
+		<None Remove="Main.ico"/>
+		<EmbeddedResource Include="Main.ico"/>
 	</ItemGroup>
 </Project>

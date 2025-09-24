@@ -10,20 +10,25 @@ variables:
 
 build:
   stage: build
-  image: registry.gitlab.com/wtwrp/aeroctl/buildenv:latest
-  tags: [ "winserver2022" ]
+  image: mcr.microsoft.com/dotnet/sdk:8.0
   script:
-    - 'dotnet publish .\AeroCtl.UI\ -c Release -o publish'
+    - 'dotnet publish AeroCtl.UI -c Release -o publish'
   artifacts:
     paths:
-     - .\publish
+     - publish
     expire_in: 30 days
 
 publish:
+  when: manual
+  dependencies:
+    - build
+  variables: 
+    DEBIAN_FRONTEND: "noninteractive"
   stage: publish
-  image: registry.gitlab.com/wtwrp/aeroctl/buildenv:latest
-  tags: [ "winserver2022" ]
+  image: debian:trixie
   before_script:
-    - mc alias set f0x $S3_URL $S3_ACCESS_KEY $S3_SECRET_KEY
+    - apt-get update
+    - apt-get install -y minio-client
+    - minio-client alias set f0x $S3_URL $S3_ACCESS_KEY $S3_SECRET_KEY
   script:
-    - mc cp "publish/AeroCtl.UI.exe" "f0x/aeroctl/$CI_COMMIT_REF_NAME/AeroCtl.UI.exe"
+    - minio-client cp "publish/AeroCtl.UI.exe" "f0x/aeroctl/$CI_COMMIT_REF_NAME/AeroCtl.UI.exe"
