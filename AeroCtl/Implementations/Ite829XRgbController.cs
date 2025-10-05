@@ -161,7 +161,9 @@ public class Ite829XRgbController(HidDevice device) : IRgbController
 
 	public async ValueTask ResetAsync()
 	{
-		await this.ExecAsync(new Packet { B1 = Command.Reset, B2 = 0xFF });
+		this.Set(new Packet { B1 = Command.Reset, B2 = 0xFF });
+		
+		await Task.Delay(defaultWait);
 	}
 
 	public ValueTask<Packet> ExecAsync(Packet p)
