@@ -22,6 +22,7 @@ public class AeroController : INotifyPropertyChanged
 	#region Fields
 
 	private SoftwareFanController swFanController;
+	private readonly AutoStaticControl autoStaticControl;
 	private readonly AsyncLocal<bool> updating;
 	private bool loading;
 	private readonly ConcurrentQueue<Func<Task>> updates;
@@ -233,6 +234,26 @@ public class AeroController : INotifyPropertyChanged
 
 			if (!this.updating.Value)
 				this.Aero.Display.Brightness = value;
+		}
+	}
+
+	#endregion
+
+	#region AutoStaticControl
+
+	public bool AutoStaticControl
+	{
+		get => this.autoStaticControl.IsEnabled;
+		set
+		{
+			this.autoStaticControl.IsEnabled = value;
+			this.OnPropertyChanged();
+
+			if (!this.loading)
+			{
+				AeroSettings.Default.AutoStaticControl = value;
+				AeroSettings.Save();
+			}
 		}
 	}
 
@@ -1023,6 +1044,7 @@ public class AeroController : INotifyPropertyChanged
 	public AeroController(Aero aero)
 	{
 		this.Aero = aero;
+		this.autoStaticControl = new AutoStaticControl(this);
 		this.updating = new AsyncLocal<bool>();
 		this.updates = new ConcurrentQueue<Func<Task>>();
 	}
@@ -1047,6 +1069,7 @@ public class AeroController : INotifyPropertyChanged
 			this.ChargeStopEnabled = s.ChargeStop >= 0;
 			this.ChargeStop = s.ChargeStop >= 0 ? s.ChargeStop : 97;
 			this.SoftwareFanConfig = s.SoftwareFanConfig ?? new FanConfig();
+			this.AutoStaticControl = s.AutoStaticControl;
 		}
 		finally
 		{

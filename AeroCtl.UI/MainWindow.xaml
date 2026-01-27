@@ -222,6 +222,10 @@
 								</ComboBox.ItemTemplate>
 							</ComboBox>
 						</Grid>
+						<CheckBox IsChecked="{Binding Controller.AutoStaticControl}" Margin="5"
+						          ToolTip="Automatically dims the screen when idle to prevent OLED burn-in.">
+							Auto Static Control (ASC)
+						</CheckBox>
 					</StackPanel>
 				</GroupBox>
 
