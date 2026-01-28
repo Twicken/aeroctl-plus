@@ -67,7 +67,7 @@ public class Aero : IDisposable
 		{
 			if (this.gpu == null)
 			{
-				if (this.Sku.StartsWith("P7") || this.Sku.StartsWith("P8"))
+				if (this.Sku.StartsWith("P7") || this.Sku.StartsWith("P8") || this.Sku.StartsWith("P4"))
 				{
 					this.gpu = new P7GpuController(this.Wmi);
 				}
@@ -95,7 +95,7 @@ public class Aero : IDisposable
 		{
 			if (this.fans == null)
 			{
-				if (this.Sku.StartsWith("P7") || this.Sku.StartsWith("P8"))
+				if (this.Sku.StartsWith("P7") || this.Sku.StartsWith("P8") || this.Sku.StartsWith("P4"))
 				{
 					this.fans = new P7FanController(this.Wmi);
 				}
