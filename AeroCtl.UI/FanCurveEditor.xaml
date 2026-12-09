@@ -1,32 +1,34 @@
-﻿<Window x:Class="AeroCtl.UI.FanCurveEditor"
+<Window x:Class="AeroCtl.UI.FanCurveEditor"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:local="clr-namespace:AeroCtl.UI"
         mc:Ignorable="d"
-        Title="Fan Curve" Height="450" Width="600" DataContext="{Binding RelativeSource={RelativeSource Self}}" MinWidth="400" MinHeight="300">
+        Title="Fan curve" Height="450" Width="600" DataContext="{Binding RelativeSource={RelativeSource Self}}" MinWidth="400" MinHeight="300"
+        WindowStartupLocation="CenterOwner" FontFamily="Segoe UI" FontSize="12.5" UseLayoutRounding="True"
+        Background="{DynamicResource Theme.Background}" Foreground="{DynamicResource Theme.Foreground}">
     <Window.Resources>
         <Style TargetType="Ellipse" x:Key="EllipseStyle">
-            <Setter Property="Fill" Value="Black" />
+            <Setter Property="Fill" Value="{DynamicResource Theme.Foreground}" />
             <Style.Triggers>
                 <Trigger Property="IsFocused" Value="True">
-                    <Setter Property="Fill" Value="MediumVioletRed" />
+                    <Setter Property="Fill" Value="{DynamicResource Theme.Badge}" />
                 </Trigger>
             </Style.Triggers>
         </Style>
     </Window.Resources>
     <DockPanel>
-        <StackPanel DockPanel.Dock="Bottom" HorizontalAlignment="Left" Orientation="Horizontal">
+        <StackPanel DockPanel.Dock="Bottom" HorizontalAlignment="Left" Orientation="Horizontal" Margin="4 0 4 4">
             <Button Name="applyButton" Width="100" Click="applyButton_OnClick" Margin="5">Apply</Button>
-            <Button Name="addButton" Width="100" Click="addButton_OnClick" Margin="5" IsEnabled="{Binding IsCurveEditable}" Focusable="false">Add Point</Button>
-            <Button Name="deleteButton" Width="100" Click="deleteButton_OnClick" Margin="5" IsEnabled="{Binding IsCurveEditable}" Focusable="false">Delete Point</Button>
-            <TextBlock Name="infoLabel" VerticalAlignment="Center" />
+            <Button Name="addButton" Width="100" Click="addButton_OnClick" Margin="5" IsEnabled="{Binding IsCurveEditable}" Focusable="false">Add point</Button>
+            <Button Name="deleteButton" Width="100" Click="deleteButton_OnClick" Margin="5" IsEnabled="{Binding IsCurveEditable}" Focusable="false">Delete point</Button>
+            <TextBlock Name="infoLabel" VerticalAlignment="Center" Margin="6 0 0 0" />
         </StackPanel>
         <DockPanel Margin="0 25 25 0">
-            <TextBlock DockPanel.Dock="Bottom" Height="25" TextAlignment="Center">Temperature in °C</TextBlock>
+            <TextBlock DockPanel.Dock="Bottom" Height="25" TextAlignment="Center" Foreground="{DynamicResource Theme.ForegroundDim}">Temperature in °C</TextBlock>
             <Grid DockPanel.Dock="Left" Width="25">
-                <TextBlock TextAlignment="Center" HorizontalAlignment="Right">
+                <TextBlock TextAlignment="Center" HorizontalAlignment="Right" Foreground="{DynamicResource Theme.ForegroundDim}">
                     <TextBlock.LayoutTransform>
                         <RotateTransform Angle="-90"></RotateTransform>
                     </TextBlock.LayoutTransform>
@@ -34,7 +36,7 @@
                 </TextBlock>
             </Grid>
 
-            <Canvas Name="canvas" Background="#EEEEEE">
+            <Canvas Name="canvas" Background="{DynamicResource Theme.Surface}">
 
             </Canvas>
         </DockPanel>

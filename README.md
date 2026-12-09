@@ -1,3 +1,116 @@
+# AeroCtl Plus
+
+**AeroCtl Plus** is a fork of [AeroCtl by wtwrp](https://gitlab.com/wtwrp/aeroctl): everything the original does, plus what I was missing most on my **Aero 15 XC**: gaming without thermal throttling. It replaces Gigabyte Control Center. Like the original it is free software under the GPLv3 (see `LICENSE`); the original copyright notices and history are kept.
+
+Developed and tested on a Gigabyte Aero 15 XC (SKU P75XC, Core i7-10870H, GeForce RTX 3070 Laptop GPU, BIOS FB03), December 2026. The basics should keep working on the other Aero models listed further down, but the new GPU, power and keyboard features have only been tested on the XC.
+
+## Why
+
+The Aero 15 XC is thin, and its CPU and GPU share one set of heat pipes and fans. In games the GPU kept running into NVIDIA's own 87 °C limit, where the driver drops its clock to about 450 MHz in an instant: big, sudden frame drops. Gigabyte Control Center's answer is the "aggressive thermal target", which simply holds the CPU at about 14 W all the time. That helps GPU-heavy games, but it chokes games that need CPU speed, and Control Center itself is heavy and needs Intel XTU running in the background.
+
+The original AeroCtl had already replaced Control Center's basics (fans, battery, Fn keys, keyboard lighting). This fork adds the part that actually decides how a game runs on this laptop: deciding, second by second, whether the CPU or the GPU gets the shared cooling, keeping the GPU just below NVIDIA's limit instead of letting it slam into it, and measuring the result.
+
+## What difference it made
+
+Measured with the fork's own frame counter and log (the "before" figures are from what I saw in game before the counter existed).
+
+| Game | Before | After |
+|---|---|---|
+| **Rocket League** (174 Hz VRR monitor, 174 fps cap) | Swung between about 110 and 175 fps and looked choppy; the GPU sat at NVIDIA's limit and the CPU ran at about 4 GHz, 35–40 W | **172–173 fps average, below 165 fps in under 2% of seconds**, NVIDIA's limit hit in 0–1% of seconds; CPU about 3.4 GHz, 26–30 W; whole laptop about 125 W |
+| **Path of Exile 2** (3440×1440) | Frame rate jumping around whenever the GPU hit NVIDIA's limit (in one test where that limit was left to do the job it was hit 95% of the time and fps bounced between 49 and 60) | **About 61–64 fps average (1% low 42–47) at native resolution**, NVIDIA's limit hit in only 1–2% of seconds; about 100 fps with a 77% render scale |
+
+In Path of Exile 2 the average is set by how much heat the cooler can move, so the gain there is steadiness rather than a higher average. In Rocket League (limited by one CPU thread and the frame cap) the gain is both: a steady 174 fps, with less heat and power.
+
+## Which laptops it works on
+
+Everything the original AeroCtl does (fans, battery, Fn keys, display, keyboard lighting) uses the original code, so it should work on the same laptops as the original (see *Supported devices* below). The new features need:
+
+* **Nothing special** – auto game mode, the frame rate counter, the power readout, CPU speed limits and CPU power saving use plain Windows features.
+* **An NVIDIA GPU and a recent NVIDIA driver** – the GPU temperature target, the GPU side of auto balance, and the GPU undervolt.
+* **Gigabyte's thermal target setting** (the 2019 Aero/Aorus P7x models and newer) – automatic thermal target. Without it the option is hidden.
+
+Some starting values were tuned on the XC's RTX 3070 Laptop GPU (e.g. a normal top speed of 1740 MHz, which AeroCtl Plus learns for other GPUs while the undervolt is off). It has only been tested on the Aero 15 XC so far, so reports from other models are welcome.
+
+AeroCtl Plus keeps the original's settings folder (`%LOCALAPPDATA%\AeroCtl`) and program name (`AeroCtl.UI.exe`), so it can replace an existing AeroCtl in place.
+
+## Improvements over Control Center and the original AeroCtl
+
+| | Gigabyte Control Center | AeroCtl (original) | AeroCtl Plus |
+|---|---|---|---|
+| Fan modes, Fn keys, battery charge limit, display settings | ✓ | ✓ | ✓ |
+| Lightweight, no Intel XTU, no background services | ✗ | ✓ | ✓ |
+| Fan curves | firmware curve | software fan controller | ✓ separate gaming and desktop curves, quiet fan-stop preset, fewer firmware calls |
+| Keyboard lighting | ✓ | in code only | ✓ built-in and custom effects |
+| Switches settings automatically when a game starts | ✗ | ✗ | ✓ auto game mode |
+| Shares the cooling between CPU and GPU while gaming | ✗ | ✗ | ✓ auto balance |
+| Keeps the GPU below NVIDIA's 87 °C limit | ✗ | ✗ | ✓ eases its clock gradually |
+| Aggressive thermal target | manual | manual | ✓ automatic, only when the GPU is the bottleneck |
+| GPU undervolt | ✗ | ✗ | ✓ with a crash watchdog that steps it down |
+| CPU idles down outside games on Gigabyte's power plan | ✗ | ✗ | ✓ |
+| Frame rate counter, power readout, throttle monitor, logs | ✗ | ✗ | ✓ |
+
+## What AeroCtl Plus adds
+
+### Gaming without thermal throttling
+
+* **Auto game mode** – detects games (from GPU use, your own list of games, or full-screen apps) and switches the fan profile and Gigabyte's "aggressive thermal target" while they run, then puts everything back.
+* **Auto balance** – while gaming, shares the cooling between CPU and GPU:
+  * runs the CPU only as fast as the game needs (less heat in the shared heat pipes, more power for the GPU) and speeds it up again when the GPU starts waiting for it;
+  * eases the GPU's clock to hold a target temperature (83 °C works well on the XC) instead of letting it run into NVIDIA's 87 °C limit;
+  * when the GPU has spare capacity (the CPU or a frame cap sets the frame rate, e.g. Rocket League at 174 fps), slowing the GPU saves no power, so it keeps the GPU's clock up and trims the CPU instead, since the GPU's heat then mostly comes from the CPU through the shared heat pipes;
+  * turns the aggressive thermal target on as a last resort, only while the GPU is the bottleneck and the fans are already at full;
+  * a slider decides whether the CPU or the GPU gets the cooling first.
+* **CPU saver** (optional, off by default) – in games where heat holds the GPU back and the GPU is the bottleneck, slows the CPU further (down to 1.6 GHz) as long as no CPU core is near busy, so its heat goes to the GPU; it does nothing elsewhere. Limits below the CPU's base speed use the power plan's processor state, tuned from the measured speed, since the frequency setting can't go that low.
+* **GPU undervolt while gaming** – applies an NVIDIA clock offset with the GPU held at or below its normal top speed, so it runs the same clocks at a lower voltage (less heat, which auto balance turns into more speed). It watches the Windows logs for display driver resets, NVIDIA driver errors, blue screens, unexpected shutdowns and game crashes, and steps itself down automatically. +200 MHz is stable on my XC.
+* **CPU and GPU speed limits** (normally / while gaming) and a **GPU temperature target**.
+* **CPU power saving outside games** – Gigabyte's power plan keeps the CPU at full speed even when it's idle (about 20 W on the XC). AeroCtl lets it slow down when it isn't busy and puts the full-speed settings back while a game runs (only Windows power plan settings are changed, and they're restored on exit).
+* **Smarter software fan** – separate curves for gaming and for the rest of the time (with a quiet preset that keeps the fans off until about 55 °C), smoothing, look-ahead, full speed just before throttling, and a keepalive so the firmware can't quietly take the fans back. Fan speed changes are only sent to the firmware when they matter, to avoid stutters in games.
+
+### Monitoring
+
+* **Frame rate counter** – the game's frame rate, 1% low and slowest frame while game mode is on, from Windows' own graphics events (the same source PresentMon and NVIDIA FrameView use). Nothing is injected into the game, so it works with the game on another monitor and with anti-cheat. DirectX 9–12, and Vulkan/OpenGL games the NVIDIA driver presents through DXGI.
+* **Throttle monitor** – temperature, use and clock for the CPU, the NVIDIA GPU and the Intel graphics, and whether (and why) each one is being throttled. The NVIDIA GPU is only queried while it's awake and busy, so it can still go to sleep, and the connection to the driver is re-made automatically after a display driver reset.
+* **Power readout** – CPU package watts (Intel's own measurement), GPU watts, and the whole laptop's draw (exact on battery, estimated when plugged in) with the peak over the last 5 minutes.
+* **Performance log** (`%LOCALAPPDATA%\AeroCtl\performance-log.csv`, one line a second with temperatures, clocks, power, frame rate and limits) and an events log (`events.log`).
+* **Temperature tray icon** showing CPU/GPU temperatures.
+
+### Interface
+
+* Dark mode (default) and light mode, two-column layout that fits a 1080p screen, section icons, new app icon, single instance, tray menu.
+* Gigabyte's factory settings are marked with a "G" badge.
+* The thermal target choice is remembered and put back after fan profile changes, sleep and startup.
+* **Keyboard lighting**: the keyboard's built-in effects plus custom ones (solid colour, gradient, rainbow, colour by temperature) and a WASD highlight.
+
+## Settings that work well on the Aero 15 XC
+
+* Auto game mode on, fans while gaming: *Custom (software)* with the anti-throttle preset; desktop fans: the quiet preset.
+* Auto balance on, more cooling for: GPU, keep the GPU at or below 83 °C, keep the CPU at or below 80 °C, thermal target as a last resort: on.
+* GPU undervolt: start at +100 MHz and go up 25 at a time once it has been stable for a few hours of gaming (+200 MHz on mine).
+* In GPU-heavy games, upscaling (DLSS or FSR) or a lower render scale is the biggest single frame-rate gain, because heat caps how much work the GPU can do each second.
+
+## Requirements
+
+* A Gigabyte Aero laptop (see *Supported devices*; this fork was developed on the Aero 15 XC).
+* Windows 10 or 11, 64-bit.
+* The [.NET 8.0 Desktop Runtime (x64)](https://dotnet.microsoft.com/en-us/download/dotnet/8.0).
+* Gigabyte's ACPI WMI provider – see *Installation* below. Installing Gigabyte Control Center and disabling its autostart is the easiest way. Don't run Control Center at the same time: both control the fans.
+* The NVIDIA driver, for the GPU features.
+* Administrator rights (AeroCtl asks for them when it starts).
+
+## Building
+
+Install the .NET 8 SDK, then from the repository folder:
+
+```
+dotnet publish AeroCtl.UI -c Release -o out
+```
+
+This produces `out\AeroCtl.UI.exe`.
+
+---
+
+*The original README follows (installation and supported devices still apply).*
+
 # AeroCtl
 
 This is a replacement for the Gigabyte "SmartManager" and/or "ControlCenter" found on the Gigabyte AERO series of notebooks. These apps can not simply be uninstalled without losing some functionality, such as Fn key support (Wifi toggle, display brightness, ...). Since these programs contain a lot of bloat and even require Intel XTU to be running at all times, and are generally pretty bad (how did they even pass QA with typos all over the place?), there was a need to replace them with something minimalist that covers everything not already covered by either standard Windows settings or dedicated tools like ThrottleStop, HWiNFO, etc. It currently implements:
@@ -7,16 +120,15 @@ This is a replacement for the Gigabyte "SmartManager" and/or "ControlCenter" fou
 * Querying battery information and setting the charging policy / charge stop.
 * Fan info and control, including all hardware modes present in the ControlCenter and a fully customizable software fan controller.
 * Handling all the non-standard Fn keys such as wifi, touchpad and fan toggle.
-* Keyboard RGB LED control, albeit without a fancy UI (see `Samples` folder if you're interested in making a custom effect).
+* Keyboard RGB LED control (this fork adds a UI for it; see `Samples` folder if you're interested in making a custom effect).
 * GPU boost settings on the 2019 AERO (SKU P75*) and newer.
 
 It does not do:
-* Overclocking/undervolting. Use Intel XTU or ThrottleStop.
+* CPU overclocking/undervolting. Use Intel XTU or ThrottleStop. (This fork can undervolt the NVIDIA GPU while gaming.)
 * Managing power plans, just use the Windows UI.
 * Whatever that "Azure AI" nonsense is.
 * Updating BIOS, keyboard controller firmware or any other driver. You can actually download these yourself (the ControlCenter does nothing else anyway), they contain a standard setup executable that can be run standalone.
 * Applying display color management profiles. Again, you can do this yourself by installing the `.icc` files for your model found in the ControlCenter installation directory via the standard Windows color management tool. It even shows them all in a handy dropdown in the usual Windows display settings.
-* Fancy UI for customizing the keyboard RGB LEDs. Pull requests welcome. Otherwise just create your own little program, see the Samples directory.
 
 Beware, this tool talks to various APIs, most of them proprietary and undocumented, so use at your own risk. As of now, it has been tested on an AERO 15Xv8 and AERO 15-SA. Their APIs differ in some areas such as fan control and GPU settings, but I doubt the other AERO models will be much different. From what I can tell Aorus is also very similar, but someone will need to verify this.
 
@@ -25,12 +137,12 @@ This program likely will not run on a clean Windows installation as it depends o
 ## Installation using the official ControlCenter/SmartManager
 
 1. Install Gigabyte ControlCenter or SmartManager if it isn't already.
-2. Install [Microsoft .NET 6.0 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/thank-you/runtime-desktop-6.0.9-windows-x64-installer) if it isn't already.
+2. Install the [Microsoft .NET 8.0 Desktop Runtime (x64)](https://dotnet.microsoft.com/en-us/download/dotnet/8.0) if it isn't already.
 3. Quit CC/SM and disable its autostart (e.g. via Task Manager's Autostart tab)
 4. Reboot
-5. Download the latest binary release package (https://gitlab.com/wtwrp/aeroctl/-/releases).
-    * Alternatively, a development build can be downloaded from [here](https://f.0x.re/aeroctl/master/AeroCtl.UI.exe)
-6. Run `AeroCtl.UI.exe` as administrator from the unpacked directory.
+5. Download the latest release of AeroCtl Plus from https://github.com/Twicken/aeroctl-plus/releases.
+    * The original version is at https://gitlab.com/wtwrp/aeroctl/-/releases.
+6. Run `AeroCtl.UI.exe` as administrator. It isn't code-signed, so Windows SmartScreen may warn about it: choose *More info → Run anyway*.
 7. (Optional) Use Windows' task scheduler to add a task to autostart AeroCtl as Administrator on logon.
 
 ## Manual Installation

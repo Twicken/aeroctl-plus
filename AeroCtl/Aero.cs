@@ -31,7 +31,7 @@ public class Aero : IDisposable
 	/// <summary>
 	/// Gets the WMI interface.
 	/// </summary>
-	private AeroWmi Wmi => this.wmi ??= new AeroWmi();
+	public AeroWmi Wmi => this.wmi ??= new AeroWmi();
 
 	/// <summary>
 	/// Gets the base board / notebook model name.

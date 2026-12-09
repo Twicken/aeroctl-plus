@@ -112,6 +112,16 @@ public class P7FanController(AeroWmi wmi) : IFanController, IFanControllerSync
 		wmi.InvokeSet<byte>("SetGPUFanDuty", (byte)relToAbs(fanSpeed)); // Only available on some models (?)
 	}
 
+	/// <summary>
+	/// Changes only the fixed fan speed; the fixed-speed mode must already be on (see <see cref="SetFixed"/>).
+	/// Two firmware calls instead of five, for frequent updates.
+	/// </summary>
+	public void SetFixedSpeedOnly(double fanSpeed)
+	{
+		wmi.InvokeSet<byte>("SetFixedFanSpeed", (byte)relToAbs(fanSpeed));
+		wmi.InvokeSet<byte>("SetGPUFanDuty", (byte)relToAbs(fanSpeed)); // Only available on some models (?)
+	}
+
 	public async ValueTask SetCustomAsync()
 	{
 		await wmi.InvokeSetAsync<byte>("SetAutoFanStatus", 0);

@@ -4,9 +4,9 @@
 	<PropertyGroup>
 		<OutputType>WinExe</OutputType>
 
-		<Description>Open-source AERO control panel</Description>
-		<AssemblyTitle>AeroCtl</AssemblyTitle>
-		<Product>AeroCtl</Product>
+		<Description>AeroCtl Plus: open-source AERO control panel</Description>
+		<AssemblyTitle>AeroCtl Plus</AssemblyTitle>
+		<Product>AeroCtl Plus</Product>
 		<UseWpf>true</UseWpf>
 		<UseWindowsForms>true</UseWindowsForms>
 		<ApplicationManifest>app.manifest</ApplicationManifest>

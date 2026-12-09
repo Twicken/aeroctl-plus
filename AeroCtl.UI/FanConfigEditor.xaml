@@ -1,4 +1,4 @@
-﻿<Window x:Class="AeroCtl.UI.FanConfigEditor"
+<Window x:Class="AeroCtl.UI.FanConfigEditor"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
@@ -7,27 +7,40 @@
         xmlns:softwareFan="clr-namespace:AeroCtl.UI.SoftwareFan"
         mc:Ignorable="d"
         DataContext="{Binding RelativeSource={RelativeSource Self}}"
-        Title="Fan Configuration" SizeToContent="Height" Width="350">
+        Title="Software fan settings" SizeToContent="Height" Width="400" ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner" FontFamily="Segoe UI" FontSize="12.5" UseLayoutRounding="True"
+        Background="{DynamicResource Theme.Background}" Foreground="{DynamicResource Theme.Foreground}">
 	<Window.Resources>
 		<local:PercentageConverter x:Key="PercentConv" />
 	</Window.Resources>
 	<DockPanel>
-		<StackPanel DockPanel.Dock="Bottom" HorizontalAlignment="Right">
-			<Button Width="80" Margin="5" Click="onOkClicked">OK</Button>
-		</StackPanel>
-		<Grid Margin="5 5 5 0">
+		<DockPanel DockPanel.Dock="Bottom">
+			<Button DockPanel.Dock="Left" Margin="5" Padding="8 0" Click="onPresetClicked"
+			        ToolTip="Curve and settings tuned to stop the CPU/GPU from thermal throttling.">
+				Anti-throttle preset
+			</Button>
+			<Button DockPanel.Dock="Right" HorizontalAlignment="Right" Width="80" Margin="5" Click="onOkClicked">OK</Button>
+		</DockPanel>
+		<Grid Margin="12 10 12 0">
 			<Grid.Resources>
 				<Style TargetType="TextBlock">
 					<Setter Property="VerticalAlignment" Value="Center" />
 				</Style>
-				<Style TargetType="TextBox">
+				<Style TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
 					<Setter Property="Margin" Value="1" />
 				</Style>
-				<Style TargetType="ComboBox">
+				<Style TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
 					<Setter Property="Margin" Value="1" />
 				</Style>
 			</Grid.Resources>
 			<Grid.RowDefinitions>
+				<RowDefinition />
+				<RowDefinition />
+				<RowDefinition />
+				<RowDefinition />
+				<RowDefinition />
+				<RowDefinition />
+				<RowDefinition />
 				<RowDefinition />
 				<RowDefinition />
 				<RowDefinition />
@@ -53,6 +66,32 @@
 			<TextBlock Grid.Row="3" Grid.Column="0">Thread scheduling mode</TextBlock>
 			<ComboBox Grid.Row="3" Grid.Column="1" ItemsSource="{Binding Source={local:Enumeration {x:Type softwareFan:FanSchedulingMode}}}"
 			          DisplayMemberPath="Description" SelectedValue="{Binding Config.SchedulingMode}" SelectedValuePath="Value" />
+
+			<TextBlock Grid.Row="4" Grid.Column="0" Grid.ColumnSpan="3" Margin="0 8 0 2" FontWeight="SemiBold">Anti-throttle</TextBlock>
+
+			<TextBlock Grid.Row="5" Grid.Column="0" ToolTip="When the temperature is rising, set the fans for where it will be this many seconds from now. 0 = off.">Look ahead</TextBlock>
+			<TextBox Grid.Row="5" Grid.Column="1" Text="{Binding Config.LookaheadSeconds}" />
+			<TextBlock Grid.Row="5" Grid.Column="2">sec</TextBlock>
+
+			<TextBlock Grid.Row="6" Grid.Column="0" ToolTip="Smooths out short temperature spikes so the fans don't react to every blip.">Smoothing</TextBlock>
+			<TextBox Grid.Row="6" Grid.Column="1" Text="{Binding Config.SmoothingSeconds}" />
+			<TextBlock Grid.Row="6" Grid.Column="2">sec</TextBlock>
+
+			<TextBlock Grid.Row="7" Grid.Column="0" ToolTip="Full speed straight away when the CPU stays at or above this temperature. 0 = off.">CPU full speed at</TextBlock>
+			<TextBox Grid.Row="7" Grid.Column="1" Text="{Binding Config.CpuGuardTemperature}" />
+			<TextBlock Grid.Row="7" Grid.Column="2">°C</TextBlock>
+
+			<TextBlock Grid.Row="8" Grid.Column="0" ToolTip="Full speed straight away when the GPU reaches this temperature or reports thermal throttling. 0 = off.">GPU full speed at</TextBlock>
+			<TextBox Grid.Row="8" Grid.Column="1" Text="{Binding Config.GpuGuardTemperature}" />
+			<TextBlock Grid.Row="8" Grid.Column="2">°C</TextBlock>
+
+			<TextBlock Grid.Row="9" Grid.Column="0" ToolTip="How long to stay at full speed after a CPU/GPU limit was reached.">Hold full speed for</TextBlock>
+			<TextBox Grid.Row="9" Grid.Column="1" Text="{Binding Config.GuardHoldSeconds}" />
+			<TextBlock Grid.Row="9" Grid.Column="2">sec</TextBlock>
+
+			<TextBlock Grid.Row="10" Grid.Column="0" ToolTip="How long the fans wait before slowing down, so they don't pump up and down.">Slow-down delay</TextBlock>
+			<TextBox Grid.Row="10" Grid.Column="1" Text="{Binding Config.RampDownDelaySeconds}" />
+			<TextBlock Grid.Row="10" Grid.Column="2">sec</TextBlock>
 		</Grid>
 	</DockPanel>
 </Window>

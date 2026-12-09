@@ -18,6 +18,7 @@ public class AutoStaticControl
     private int targetBrightness;
     private int currentFadeBrightness;
     private bool isDimmed;
+    private int stage; // 0 = not dimmed, 1 = dimmed after 5 min, 2 = dimmed after 10 min.
 
     public AutoStaticControl(AeroController controller)
     {
@@ -51,6 +52,7 @@ public class AutoStaticControl
                 }
                 this.storedBrightness = 0;
                 this.isDimmed = false;
+                this.stage = 0;
             }
         }
     }
@@ -77,6 +79,10 @@ public class AutoStaticControl
             int dwTime = (int)lastInputInfo.dwTime;
             int idleSeconds = (tickCount - dwTime) / 1000;
 
+            // Windows doesn't count game controller input, so don't dim while a game is running.
+            if (this.controller.GameModeActive)
+                idleSeconds = 0;
+
             if (idleSeconds <= 1)
             {
                 if (this.isDimmed)
@@ -95,16 +101,21 @@ public class AutoStaticControl
                     this.storedBrightness = 0;
                     this.isDimmed = false;
                 }
+
+                this.stage = 0;
             }
             else
             {
-                if (idleSeconds == 300) // 5 minutes
+                // ">=" rather than "==" so a timer tick that runs a bit late doesn't skip a step.
+                if (idleSeconds >= 600 && this.stage < 2) // 10 minutes
                 {
-                    this.AscAdjustFunction(5);
-                }
-                else if (idleSeconds == 600) // 10 minutes
-                {
+                    this.stage = 2;
                     this.AscAdjustFunction(10);
+                }
+                else if (idleSeconds >= 300 && this.stage < 1) // 5 minutes
+                {
+                    this.stage = 1;
+                    this.AscAdjustFunction(5);
                 }
             }
         }
@@ -124,6 +135,8 @@ public class AutoStaticControl
         }
         else if (val == 10)
         {
+             if (this.storedBrightness == 0)
+                 this.storedBrightness = current;
              this.targetBrightness = (int)(current * 0.5);
         }
 

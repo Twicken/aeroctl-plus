@@ -10,6 +10,10 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using AeroCtl.UI.GameMode;
+using AeroCtl.UI.Lighting;
+using AeroCtl.UI.Limits;
+using AeroCtl.UI.Monitoring;
 using AeroCtl.UI.SoftwareFan;
 
 namespace AeroCtl.UI;
@@ -26,6 +30,46 @@ public class AeroController : INotifyPropertyChanged
 	private readonly AsyncLocal<bool> updating;
 	private bool loading;
 	private readonly ConcurrentQueue<Func<Task>> updates;
+
+	// Game mode.
+	private readonly GameModeWatcher gameWatcher = new();
+	private bool gameFanOverride;          // The user picked a different fan profile while the game was running.
+	private bool gameThermalOverride;      // The user changed the thermal target while the game was running.
+	private bool? pendingThermalTarget;    // Thermal target to apply after the fan profile (fan profiles change it).
+	private bool? thermalTargetChoice;     // The user's remembered thermal target choice (null = not chosen yet).
+
+	// Performance limits.
+	private readonly CpuFrequencyLimiter cpuLimiter;
+	private readonly CpuEfficiency cpuEfficiency;
+	private readonly GpuClockLimiter gpuLimiter = new();
+	private readonly GpuTemperatureGovernor gpuGovernor = new();
+	private readonly ThermalBalancer balancer = new();
+
+	// Auto balance's own use of the thermal target (while gaming).
+	private bool autoThermalOn;
+	private DateTime autoThermalCpuBoundSince = DateTime.MaxValue;
+	private DateTime autoThermalCoolSince = DateTime.MaxValue;
+	private DateTime autoThermalOffAt = DateTime.MinValue;
+	private DateTime autoThermalLastTick;
+	private double autoThermalGpuUse = double.NaN;
+	private bool gpuStateRead;
+	private DateTime autoThermalHotSince = DateTime.MaxValue;
+	private DateTime autoThermalLightSince = DateTime.MaxValue;
+	private DateTime autoThermalOnAt;
+	private bool gpuQueried;
+	private double? lastGpuUse, lastGpuClock, lastCpuUse, lastCpuBusiest, lastCpuClock;
+	private DateTime lastCpuLimitLog = DateTime.MinValue;
+	private DateTime lastGpuLimitLog = DateTime.MinValue;
+
+	// Keyboard lighting.
+	private readonly KeyboardLighting keyboard;
+
+	// Throttle monitor.
+	private readonly ThrottleMonitor throttleMonitor = new();
+	private readonly CpuPowerReader cpuPower = new();
+	private readonly System.Collections.Generic.Queue<(DateTime time, double watts)> powerHistory = new();
+	private long temperatureTimestamp;
+	private volatile bool gpuThermalThrottling;
 
 	#endregion
 
@@ -167,6 +211,7 @@ public class AeroController : INotifyPropertyChanged
 		{
 			this.gpuTemperature = value;
 			this.OnPropertyChanged();
+			this.OnPropertyChanged(nameof(this.GpuTemperatureText));
 		}
 	}
 
@@ -668,11 +713,23 @@ public class AeroController : INotifyPropertyChanged
 
 			if (!this.loading)
 			{
+				// Picking a fan profile while a game is running overrides game mode's fan profile for this game.
+				if (this.gameWatcher.IsActive)
+					this.gameFanOverride = true;
+
 				AeroSettings.Default.FanProfile = (int)value;
 				AeroSettings.Save();
 			}
+
+			this.onGameStateChanged();
 		}
 	}
+
+	/// <summary>
+	/// The fan profile that is actually applied: the game fan profile while game mode is on, otherwise <see cref="FanProfile"/>.
+	/// </summary>
+	public FanProfile EffectiveFanProfile =>
+		this.gameWatcher.IsActive && !this.gameFanOverride ? this.gameFanProfile : this.fanProfile;
 
 	#endregion
 
@@ -784,6 +841,29 @@ public class AeroController : INotifyPropertyChanged
 		}
 	}
 
+	private FanConfig desktopFanConfig;
+
+	/// <summary>
+	/// Software fan curve when not gaming (<see cref="SoftwareFanConfig"/> is the one for gaming).
+	/// </summary>
+	public FanConfig DesktopFanConfig
+	{
+		get => this.desktopFanConfig;
+		set
+		{
+			this.desktopFanConfig = value;
+			this.OnPropertyChanged();
+
+			this.FanProfileInvalid = true;
+
+			if (!this.loading)
+			{
+				AeroSettings.Default.DesktopFanConfig = value;
+				AeroSettings.Save();
+			}
+		}
+	}
+
 	#endregion
 
 	#region GpuConfigAvailable
@@ -812,11 +892,16 @@ public class AeroController : INotifyPropertyChanged
 		get => this.gpuAiBoost;
 		set
 		{
+			bool changed = this.gpuAiBoost != value;
 			this.gpuAiBoost = value;
 			this.OnPropertyChanged();
 
 			if (!this.updating.Value)
+			{
+				if (changed)
+					AeroLog.Write($"GPU boost/OC set to {(value ? "on" : "off")} by the user");
 				this.updates.Enqueue(() => ((P7GpuController)this.Aero.Gpu).SetAiBoostEnabledAsync(value));
+			}
 		}
 	}
 
@@ -825,6 +910,7 @@ public class AeroController : INotifyPropertyChanged
 		get => this.gpuAiBoostSupported;
 		private set
 		{
+			if (this.gpuAiBoostSupported == value) return;
 			this.gpuAiBoostSupported = value;
 			this.OnPropertyChanged();
 		}
@@ -902,11 +988,56 @@ public class AeroController : INotifyPropertyChanged
 		get => this.gpuThermalTarget;
 		set
 		{
+			bool changed = this.gpuThermalTarget != value;
 			this.gpuThermalTarget = value;
 			this.OnPropertyChanged();
 
 			if (!this.updating.Value)
+			{
+				// The user ticked/unticked it: remember the choice so fan profile changes, sleep etc. can't undo it.
+				if (this.gameWatcher.IsActive)
+					this.gameThermalOverride = true;
+
+				this.pendingThermalTarget = null;
+				this.thermalTargetChoice = value;
+				AeroSettings.Default.ThermalTarget = value;
+				AeroSettings.Save();
+				AeroLog.Write($"Thermal target set to {(value ? "on" : "off")} by the user");
+
 				this.updates.Enqueue(() => ((P7GpuController)this.Aero.Gpu).SetThermalTargetEnabledAsync(value));
+			}
+
+			if (changed)
+			{
+				this.OnPropertyChanged(nameof(this.GameModeSummary));
+				if (this.thermalTargetChoice == null)
+					this.OnPropertyChanged(nameof(this.NormalThermalTarget));
+			}
+		}
+	}
+
+	/// <summary>
+	/// The thermal target the user wants when not gaming (the "Normally" box). While gaming, game mode or auto
+	/// balance may switch the actual setting (<see cref="GpuThermalTarget"/>) without changing this.
+	/// </summary>
+	public bool NormalThermalTarget
+	{
+		get => this.thermalTargetChoice ?? this.gpuThermalTarget;
+		set
+		{
+			if (this.thermalTargetChoice == value)
+				return;
+
+			this.thermalTargetChoice = value;
+			this.OnPropertyChanged();
+			if (!this.loading)
+			{
+				AeroSettings.Default.ThermalTarget = value;
+				AeroSettings.Save();
+				AeroLog.Write($"Normal thermal target set to {(value ? "on" : "off")} by the user");
+			}
+
+			this.requestThermalTarget();
 		}
 	}
 
@@ -915,8 +1046,1900 @@ public class AeroController : INotifyPropertyChanged
 		get => this.gpuThermalTargetSupported;
 		private set
 		{
+			if (this.gpuThermalTargetSupported == value) return;
 			this.gpuThermalTargetSupported = value;
 			this.OnPropertyChanged();
+			this.OnPropertyChanged(nameof(this.GameThermalTargetEditable));
+		}
+	}
+
+	#endregion
+
+	#region Game mode
+
+	private bool autoGameMode;
+
+	/// <summary>
+	/// Whether to switch to the game fan profile / thermal target automatically while a game is running.
+	/// </summary>
+	public bool AutoGameMode
+	{
+		get => this.autoGameMode;
+		set
+		{
+			this.autoGameMode = value;
+			this.OnPropertyChanged();
+
+			if (!this.loading)
+			{
+				AeroSettings.Default.AutoGameMode = value;
+				AeroSettings.Save();
+			}
+		}
+	}
+
+	private FanProfile gameFanProfile = FanProfile.Gaming;
+
+	/// <summary>
+	/// Fan profile to use while a game is running.
+	/// </summary>
+	public FanProfile GameFanProfile
+	{
+		get => this.gameFanProfile;
+		set
+		{
+			FanProfile before = this.EffectiveFanProfile;
+			this.gameFanProfile = value;
+			this.OnPropertyChanged();
+
+			if (this.EffectiveFanProfile != before)
+				this.FanProfileInvalid = true;
+
+			if (!this.loading)
+			{
+				AeroSettings.Default.GameFanProfile = (int)value;
+				AeroSettings.Save();
+			}
+
+			this.onGameStateChanged();
+		}
+	}
+
+	private bool gameThermalTarget = true;
+
+	/// <summary>
+	/// Whether to turn on the aggressive thermal target while a game is running.
+	/// </summary>
+	public bool GameThermalTarget
+	{
+		get => this.gameThermalTarget;
+		set
+		{
+			this.gameThermalTarget = value;
+			this.OnPropertyChanged();
+
+			if (!this.loading)
+			{
+				AeroSettings.Default.GameThermalTarget = value;
+				AeroSettings.Save();
+			}
+		}
+	}
+
+	/// <summary>
+	/// Whether to detect games from GPU use (otherwise only listed games count).
+	/// </summary>
+	public bool GameDetectByGpu
+	{
+		get => this.gameWatcher.Detector.DetectByGpu;
+		set
+		{
+			this.gameWatcher.Detector.DetectByGpu = value;
+			this.OnPropertyChanged();
+
+			if (!this.loading)
+			{
+				AeroSettings.Default.GameDetectByGpu = value;
+				AeroSettings.Save();
+			}
+		}
+	}
+
+	/// <summary>
+	/// Apps that always count as games (exe names).
+	/// </summary>
+	public System.Collections.ObjectModel.ObservableCollection<string> GameList { get; } = new();
+
+	/// <summary>
+	/// Apps that never count as games.
+	/// </summary>
+	public System.Collections.ObjectModel.ObservableCollection<string> NotGameList { get; } = new();
+
+	private void loadList(System.Collections.ObjectModel.ObservableCollection<string> list, string stored)
+	{
+		list.Clear();
+		foreach (string name in GameDetector.ParseExeList(stored))
+			list.Add(name);
+	}
+
+	private void saveGameLists()
+	{
+		this.gameWatcher.Detector.GameExes = this.GameList.ToArray();
+		this.gameWatcher.Detector.NeverExes = this.NotGameList.ToArray();
+		this.OnPropertyChanged(nameof(this.HasNotGames));
+
+		if (this.loading)
+			return;
+
+		AeroSettings.Default.GameExeList = string.Join(", ", this.GameList);
+		AeroSettings.Default.NotGameList = string.Join(", ", this.NotGameList);
+		AeroSettings.Save();
+	}
+
+	public bool HasNotGames => this.NotGameList.Count > 0;
+
+	/// <summary>
+	/// Adds an app to the games list (and takes it off the "not games" list).
+	/// </summary>
+	public void AddGame(string name)
+	{
+		name = GameDetector.ParseExeList(name).FirstOrDefault();
+		if (name == null)
+			return;
+
+		this.removeFrom(this.NotGameList, name);
+		if (!this.GameList.Any(n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase)))
+			this.GameList.Add(name);
+
+		this.saveGameLists();
+		this.gameWatcher.CheckSoon();
+		AeroLog.Write($"Added {name} to the games list");
+	}
+
+	public void RemoveGame(string name)
+	{
+		this.removeFrom(this.GameList, name);
+		this.saveGameLists();
+	}
+
+	public void RemoveNotGame(string name)
+	{
+		this.removeFrom(this.NotGameList, name);
+		this.saveGameLists();
+	}
+
+	/// <summary>
+	/// The running "game" isn't a game: remember that and turn game mode off.
+	/// </summary>
+	public void MarkCurrentNotAGame()
+	{
+		if (this.gameWatcher.GameName is not string name)
+			return;
+
+		this.removeFrom(this.GameList, name);
+		if (!this.NotGameList.Any(n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase)))
+			this.NotGameList.Add(name);
+
+		this.saveGameLists();
+		this.gameWatcher.CheckSoon();
+		AeroLog.Write($"{name} marked as not a game");
+	}
+
+	private void removeFrom(System.Collections.ObjectModel.ObservableCollection<string> list, string name)
+	{
+		foreach (string n in list.Where(n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase)).ToList())
+			list.Remove(n);
+	}
+
+	/// <summary>
+	/// Running apps the user can add to the games list.
+	/// </summary>
+	public Task<IReadOnlyList<GameDetector.RunningApp>> GetRunningAppsAsync() => Task.Run(() => this.gameWatcher.Detector.GetRunningApps());
+
+	private string gameModeStatus = "Off";
+
+	public string GameModeStatus
+	{
+		get => this.gameModeStatus;
+		private set
+		{
+			if (this.gameModeStatus == value)
+				return;
+
+			this.gameModeStatus = value;
+			this.OnPropertyChanged();
+		}
+	}
+
+	/// <summary>
+	/// Whether game mode is currently active.
+	/// </summary>
+	public bool GameModeActive => this.gameWatcher.IsActive;
+
+	/// <summary>
+	/// One-line summary shown in the fan section while game mode is active, otherwise null.
+	/// </summary>
+	public string GameModeSummary
+	{
+		get
+		{
+			if (!this.gameWatcher.IsActive)
+				return null;
+
+			string fans = this.gameFanOverride
+				? $"your choice ({this.fanProfile})"
+				: describeProfile(this.gameFanProfile);
+
+			string thermal;
+			if (!this.gpuThermalTargetSupported)
+				thermal = "";
+			else if (this.gpuThermalTarget)
+				thermal = this.autoThermalOn ? ", thermal target on (auto)" : ", aggressive thermal target on";
+			else if (this.autoBalance && this.autoBalanceThermalTarget && !this.gameThermalOverride)
+				thermal = $", thermal target off (last resort: comes on if the GPU is the bottleneck, at {this.balancerGpuTarget - 2} °C with the fans at full)";
+			else
+				thermal = "";
+
+			string undervolt = this.offsetActive ? $", GPU undervolt +{this.offsetApplied} MHz" : "";
+			return $"🎮 Game mode for {this.gameWatcher.GameName}: fans on {fans}{thermal}{undervolt}.";
+		}
+	}
+
+	/// <summary>
+	/// Set when the running game uses the Intel graphics instead of the NVIDIA GPU, otherwise null.
+	/// </summary>
+	public string GameGpuHint
+	{
+		get
+		{
+			if (!this.gameWatcher.IsActive || this.gameWatcher.GameGpu != GpuKind.Intel)
+				return null;
+
+			return this.gpuPreferenceSetFor == this.gameWatcher.GamePid
+				? $"{this.gameWatcher.GameName} will use the NVIDIA GPU the next time it starts."
+				: $"{this.gameWatcher.GameName} is running on the Intel graphics, not the NVIDIA GPU. Fine for light games; heavier games run much better on the NVIDIA GPU.";
+		}
+	}
+
+	/// <summary>
+	/// Whether the "use the NVIDIA GPU" button should be offered.
+	/// </summary>
+	public bool CanSetGameGpuPreference =>
+		this.gameWatcher.IsActive && this.gameWatcher.GameGpu == GpuKind.Intel && this.gpuPreferenceSetFor != this.gameWatcher.GamePid;
+
+	private int? gpuPreferenceSetFor;
+
+	/// <summary>
+	/// Tells Windows to run the current game on the NVIDIA GPU (same as Settings > System > Display > Graphics >
+	/// High performance). Takes effect the next time the game starts.
+	/// </summary>
+	public string SetGameGpuPreference()
+	{
+		if (this.gameWatcher.GamePid is not int pid)
+			return "No game is running.";
+
+		string path = GameDetector.GetProcessPath(pid);
+		if (string.IsNullOrEmpty(path))
+			return "Couldn't find where the game's exe is.";
+
+		try
+		{
+			using Microsoft.Win32.RegistryKey key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\DirectX\UserGpuPreferences");
+			string existing = key.GetValue(path) as string ?? "";
+
+			// Keep other per-app settings Windows stores in the same value (e.g. Auto HDR).
+			List<string> parts = existing.Split(';', StringSplitOptions.RemoveEmptyEntries)
+				.Where(p => !p.StartsWith("GpuPreference=", StringComparison.OrdinalIgnoreCase))
+				.ToList();
+			parts.Add("GpuPreference=2");
+			key.SetValue(path, string.Join(";", parts) + ";", Microsoft.Win32.RegistryValueKind.String);
+
+			this.gpuPreferenceSetFor = pid;
+			this.OnPropertyChanged(nameof(this.GameGpuHint));
+			this.OnPropertyChanged(nameof(this.CanSetGameGpuPreference));
+			AeroLog.Write($"GPU preference set to NVIDIA (high performance) for {path}");
+			return $"Done. Restart {this.gameWatcher.GameName} to switch it to the NVIDIA GPU.";
+		}
+		catch (Exception ex)
+		{
+			return $"Couldn't set it: {ex.Message}";
+		}
+	}
+
+	/// <summary>
+	/// Raised with a short message when game mode turns on or off.
+	/// </summary>
+	public event EventHandler<string> GameModeChanged;
+
+	private static string describeProfile(FanProfile profile) => profile switch
+	{
+		FanProfile.Software => "Custom (software)",
+		FanProfile.Custom => "Custom (hardware)",
+		_ => profile.ToString(),
+	};
+
+	private void onGameStateChanged()
+	{
+		this.OnPropertyChanged(nameof(this.GameModeActive));
+		this.OnPropertyChanged(nameof(this.EffectiveFanProfile));
+		this.OnPropertyChanged(nameof(this.GameModeSummary));
+		this.OnPropertyChanged(nameof(this.GameGpuHint));
+		this.OnPropertyChanged(nameof(this.CanSetGameGpuPreference));
+	}
+
+	/// <summary>
+	/// Works out which thermal target should be in force now and queues it to be applied after the fan profile.
+	/// </summary>
+	private void requestThermalTarget()
+	{
+		bool? desired = this.thermalTargetChoice;
+
+		if (this.gameWatcher.IsActive && !this.gameThermalOverride)
+		{
+			if (this.autoBalance && this.autoBalanceThermalTarget)
+				desired = this.autoThermalOn || this.thermalTargetChoice == true; // Auto balance decides (see updateAutoThermalTarget).
+			else if (this.gameThermalTarget)
+				desired = true;
+		}
+
+		if (desired != null)
+			this.pendingThermalTarget = desired;
+	}
+
+	/// <summary>
+	/// GPU temperature auto balance aims for.
+	/// </summary>
+	private int balancerGpuTarget => this.gpuTempTargetGaming > 0 ? this.gpuTempTargetGaming : 80;
+
+	private void resetAutoThermal()
+	{
+		this.autoThermalOn = false;
+		this.autoThermalOffAt = DateTime.MinValue;
+		this.autoThermalGpuUse = double.NaN;
+		this.autoThermalHotSince = DateTime.MaxValue;
+		this.autoThermalLightSince = DateTime.MaxValue;
+	}
+
+	/// <summary>
+	/// Auto balance's last resort: the aggressive thermal target, which holds the CPU to about 14 W (~2 GHz) and so
+	/// leaves the shared cooling and Dynamic Boost's power to the GPU. Great for games the GPU limits (Path of Exile
+	/// 2), bad for games one CPU thread limits (Rocket League at high frame rates), so:
+	/// - on only when the GPU is the bottleneck (busy on average, not a brief spike), near its limit, and the fans are
+	///   already at full speed (fans first);
+	/// - off again when the GPU stops being the bottleneck, or when it has cooled well below its limit while the fans
+	///   have room to slow down (it isn't needed any more);
+	/// - after switching off, not back on for 2 minutes unless NVIDIA's own heat limit hits.
+	/// </summary>
+	private void updateAutoThermalTarget(int gpuTarget)
+	{
+		DateTime now = DateTime.UtcNow;
+		double temp = this.GpuTemperature;
+		double use = this.lastGpuUse ?? 0.0;
+
+		// GPU use averaged over about 15 s, so a busy moment doesn't count as "GPU-limited".
+		double dt = this.autoThermalLastTick == default ? 1.0 : Math.Clamp((now - this.autoThermalLastTick).TotalSeconds, 0.1, 10.0);
+		this.autoThermalLastTick = now;
+		this.autoThermalGpuUse = double.IsNaN(this.autoThermalGpuUse)
+			? use
+			: this.autoThermalGpuUse + (1.0 - Math.Exp(-dt / 15.0)) * (use - this.autoThermalGpuUse);
+
+		if (!this.autoBalanceThermalTarget || !this.GpuThermalTargetSupported || this.gameThermalOverride || this.thermalTargetChoice == true)
+			return;
+
+		double avgUse = this.autoThermalGpuUse;
+		bool cpuLimited = this.balancer.CpuLimited;
+		bool gpuBound = avgUse >= 85.0 && !cpuLimited;
+
+		// GPU with spare capacity (e.g. Rocket League): auto balance trims the CPU to cool the GPU; the thermal target
+		// (the CPU at ~14 W) is only for when the CPU is already at its lowest and the GPU is still too hot.
+		bool shareSpent = this.balancer.CpuShareAtFloor;
+		bool needsHelp = gpuBound || shareSpent;
+		bool nvidiaLimit = needsHelp && this.gpuThermalThrottling && temp >= gpuTarget - 6;
+
+		// With a hardware fan profile there's no way to tell; assume the firmware is doing what it can.
+		bool fansMaxed = this.swFanController is not { } fan || double.IsNaN(fan.CurrentSpeed) || fan.CurrentSpeed >= 0.95;
+
+		if (!this.autoThermalOn)
+		{
+			bool heldBack = this.balancer.GpuCap > 0;
+			bool hot = fansMaxed && (gpuBound && (nvidiaLimit || temp >= gpuTarget - 2 || heldBack)
+				|| shareSpent && (nvidiaLimit || temp >= Math.Min(gpuTarget, 83) + 1));
+			if (now - this.autoThermalOffAt < TimeSpan.FromMinutes(2) && !nvidiaLimit)
+				hot = false;
+
+			if (!hot)
+			{
+				this.autoThermalHotSince = DateTime.MaxValue;
+				return;
+			}
+
+			if (this.autoThermalHotSince == DateTime.MaxValue)
+				this.autoThermalHotSince = now;
+
+			if (nvidiaLimit || now - this.autoThermalHotSince >= TimeSpan.FromSeconds(10))
+			{
+				this.autoThermalOn = true;
+				this.autoThermalOnAt = now;
+				this.autoThermalLightSince = DateTime.MaxValue;
+				this.autoThermalCpuBoundSince = DateTime.MaxValue;
+				this.autoThermalCoolSince = DateTime.MaxValue;
+				string why = nvidiaLimit ? ", at NVIDIA's heat limit" : temp < gpuTarget - 2 ? ", GPU clock being held back" : "";
+				AeroLog.Write($"Auto balance: thermal target on (GPU {temp:F0} °C, {avgUse:F0}% busy, fans at full{why})");
+				this.OnPropertyChanged(nameof(this.GameModeSummary));
+				this.requestThermalTarget();
+			}
+
+			return;
+		}
+
+		bool minOnTime = now - this.autoThermalOnAt >= TimeSpan.FromSeconds(60);
+
+		// The GPU has had spare capacity for a while and auto balance can cool it by trimming the CPU (it's above its
+		// lowest): that holds the CPU back only as much as needed, where the thermal target takes it all the way down.
+		// Not straight away: in Path of Exile 2 a minute in town shouldn't switch it off before the next fight.
+		if (cpuLimited && !shareSpent && minOnTime && now - this.balancer.SpareSince >= TimeSpan.FromSeconds(30))
+		{
+			this.switchAutoThermalOff("GPU has spare capacity; trimming the CPU instead");
+			return;
+		}
+
+		// Not GPU-limited any more (e.g. a CPU-heavy game): the CPU needs its power back.
+		if (avgUse < 70.0)
+		{
+			if (this.autoThermalCpuBoundSince == DateTime.MaxValue)
+				this.autoThermalCpuBoundSince = now;
+			if (minOnTime && now - this.autoThermalCpuBoundSince >= TimeSpan.FromSeconds(20))
+			{
+				this.switchAutoThermalOff($"the GPU isn't the bottleneck, {avgUse:F0}% busy");
+				return;
+			}
+		}
+		else
+		{
+			this.autoThermalCpuBoundSince = DateTime.MaxValue;
+		}
+
+		// Cooled well below the limit and the fans could slow down: the fans can handle it without the thermal target.
+		if (temp > 0.0 && temp <= gpuTarget - 6 && !fansMaxed)
+		{
+			if (this.autoThermalCoolSince == DateTime.MaxValue)
+				this.autoThermalCoolSince = now;
+			if (minOnTime && now - this.autoThermalCoolSince >= TimeSpan.FromSeconds(60))
+			{
+				this.switchAutoThermalOff($"GPU down to {temp:F0} °C with the fans below full");
+				return;
+			}
+		}
+		else
+		{
+			this.autoThermalCoolSince = DateTime.MaxValue;
+		}
+
+		bool light = temp <= 0.0 || (use < 60.0 && temp <= gpuTarget - 8);
+		if (!light)
+		{
+			this.autoThermalLightSince = DateTime.MaxValue;
+			return;
+		}
+
+		if (this.autoThermalLightSince == DateTime.MaxValue)
+			this.autoThermalLightSince = now;
+
+		if (now - this.autoThermalLightSince >= TimeSpan.FromMinutes(3) && minOnTime)
+			this.switchAutoThermalOff($"GPU lightly loaded, {temp:F0} °C");
+	}
+
+	private void switchAutoThermalOff(string why)
+	{
+		this.autoThermalOn = false;
+		this.autoThermalOffAt = DateTime.UtcNow;
+		this.autoThermalCpuBoundSince = DateTime.MaxValue;
+		this.autoThermalCoolSince = DateTime.MaxValue;
+		this.autoThermalLightSince = DateTime.MaxValue;
+		AeroLog.Write($"Auto balance: thermal target off ({why})");
+		this.OnPropertyChanged(nameof(this.GameModeSummary));
+		this.requestThermalTarget();
+	}
+
+	/// <summary>
+	/// Checks for games and switches game mode on or off. Must run while not <see cref="updating"/>, so that
+	/// thermal target changes are queued.
+	/// </summary>
+	private async Task updateGameModeAsync()
+	{
+		GameModeTransition transition;
+		try
+		{
+			transition = await this.gameWatcher.TickAsync(this.autoGameMode);
+		}
+		catch (Exception ex)
+		{
+			Debug.WriteLine($"Game detection failed: {ex}");
+			return;
+		}
+
+		switch (transition)
+		{
+			case GameModeTransition.Started:
+			{
+				this.gameFanOverride = false;
+				this.gameThermalOverride = false;
+				this.resetAutoThermal();
+
+				// Also when both use the software fan: it switches from the desktop curve to the gaming one.
+				if (this.gameFanProfile != this.fanProfile || this.gameFanProfile == FanProfile.Software)
+					this.FanProfileInvalid = true;
+
+				// Applied after the fan profile, because the firmware's Quiet/Normal/Gaming fan modes switch the
+				// thermal target themselves (Quiet turns it on, Normal and Gaming turn it off).
+				this.requestThermalTarget();
+				string thermalNote =
+					!this.GpuThermalTargetSupported ? "."
+					: this.thermalTargetChoice == true ? ", aggressive thermal target on."
+					: this.autoBalance && this.autoBalanceThermalTarget ? ", thermal target as soon as the GPU gets hot."
+					: this.gameThermalTarget ? ", aggressive thermal target on."
+					: ".";
+				AeroLog.Write($"Game mode on for {this.gameWatcher.GameName}");
+
+				this.onGameStateChanged();
+				this.GameModeChanged?.Invoke(this,
+					$"Game mode on for {this.gameWatcher.GameName}: fans on {describeProfile(this.gameFanProfile)}{thermalNote}");
+				break;
+			}
+
+			case GameModeTransition.Ended:
+			{
+				FanProfile wasEffective = this.gameFanOverride ? this.fanProfile : this.gameFanProfile;
+				if (wasEffective != this.fanProfile || this.fanProfile == FanProfile.Software)
+					this.FanProfileInvalid = true;
+
+				this.gameFanOverride = false;
+				this.gameThermalOverride = false;
+				this.resetAutoThermal();
+
+				// Back to the user's remembered choice (after the user's fan profile has been re-applied).
+				this.requestThermalTarget();
+				AeroLog.Write("Game mode off");
+
+				this.onGameStateChanged();
+				this.GameModeChanged?.Invoke(this, $"Game mode off: fans back to {describeProfile(this.fanProfile)}.");
+				break;
+			}
+		}
+
+		this.GameModeStatus = this.autoGameMode ? this.gameWatcher.Status : "Off";
+		this.OnPropertyChanged(nameof(this.GameGpuHint));
+		this.OnPropertyChanged(nameof(this.CanSetGameGpuPreference));
+	}
+
+	#endregion
+
+	#region Software fan status
+
+	private string softwareFanStatus;
+
+	/// <summary>
+	/// What the software fan is doing, or null when it isn't running.
+	/// </summary>
+	public string SoftwareFanStatus
+	{
+		get => this.softwareFanStatus;
+		private set
+		{
+			if (this.softwareFanStatus == value)
+				return;
+
+			this.softwareFanStatus = value;
+			this.OnPropertyChanged();
+		}
+	}
+
+	#endregion
+
+	#region Throttling
+
+	private bool throttleLogging;
+
+	/// <summary>
+	/// Whether to write throttle samples to a CSV log file.
+	/// </summary>
+	public bool ThrottleLogging
+	{
+		get => this.throttleLogging;
+		set
+		{
+			this.throttleLogging = value;
+			this.throttleMonitor.LogPath = value ? this.ThrottleLogPath : null;
+			this.OnPropertyChanged();
+
+			if (!this.loading)
+			{
+				AeroSettings.Default.ThrottleLogging = value;
+				AeroSettings.Save();
+			}
+		}
+	}
+
+	/// <summary>
+	/// Where the throttle log is written.
+	/// </summary>
+	public string ThrottleLogPath => System.IO.Path.Combine(AeroSettings.Folder, "performance-log.csv");
+
+	private string cpuThrottleText = "Reading…";
+
+	public string CpuThrottleText
+	{
+		get => this.cpuThrottleText;
+		private set
+		{
+			if (this.cpuThrottleText == value) return;
+			this.cpuThrottleText = value;
+			this.OnPropertyChanged();
+		}
+	}
+
+	private string gpuThrottleText = "Reading…";
+
+	public string GpuThrottleText
+	{
+		get => this.gpuThrottleText;
+		private set
+		{
+			if (this.gpuThrottleText == value) return;
+			this.gpuThrottleText = value;
+			this.OnPropertyChanged();
+		}
+	}
+
+	private string intelGpuText = "Reading…";
+
+	/// <summary>
+	/// Intel graphics use.
+	/// </summary>
+	public string IntelGpuText
+	{
+		get => this.intelGpuText;
+		private set
+		{
+			if (this.intelGpuText == value) return;
+			this.intelGpuText = value;
+			this.OnPropertyChanged();
+		}
+	}
+
+	private string throttleHistoryText = "No data yet.";
+
+	public string ThrottleHistoryText
+	{
+		get => this.throttleHistoryText;
+		private set
+		{
+			if (this.throttleHistoryText == value) return;
+			this.throttleHistoryText = value;
+			this.OnPropertyChanged();
+		}
+	}
+
+	private bool cpuThrottling;
+
+	/// <summary>
+	/// Whether the CPU is currently too hot.
+	/// </summary>
+	public bool CpuThrottling
+	{
+		get => this.cpuThrottling;
+		private set
+		{
+			if (this.cpuThrottling == value) return;
+			this.cpuThrottling = value;
+			this.OnPropertyChanged();
+		}
+	}
+
+	private bool gpuThrottlingFlag;
+
+	/// <summary>
+	/// Whether the GPU currently reports thermal throttling.
+	/// </summary>
+	public bool GpuThrottling
+	{
+		get => this.gpuThrottlingFlag;
+		private set
+		{
+			if (this.gpuThrottlingFlag == value) return;
+			this.gpuThrottlingFlag = value;
+			this.OnPropertyChanged();
+		}
+	}
+
+	private async Task updateThrottleMonitorAsync()
+	{
+		double cpuTemp = this.CpuTemperature;
+		double gpuSensorTemp = this.GpuTemperature;
+		bool gaming = this.gameWatcher.IsActive;
+		bool wasQueried = this.gpuQueried;
+		ThrottleSample sample;
+
+		BatteryStatus battery = default;
+		bool onBattery = false;
+		try
+		{
+			onBattery = this.Aero.Battery.State == BatteryState.DC;
+			battery = await this.Aero.Battery.GetStatusAsync();
+		}
+		catch (Exception)
+		{
+			// Battery readings are only used for the power total.
+		}
+
+		try
+		{
+			(sample, this.gpuQueried) = await Task.Run(() =>
+			{
+				// GPU use per chip from Windows' counters (doesn't wake the GPU).
+				GpuUsageSnapshot usage = GpuUsageReader.Shared.Read(TimeSpan.FromSeconds(0.9));
+
+				// Asking the NVIDIA driver for details would wake a sleeping GPU, so only do it while something keeps
+				// it busy anyway (a game, or anything using it a lot).
+				bool queryGpu = gpuSensorTemp > 0.0 && (gaming || usage.Nvidia is >= 20.0);
+				if (wasQueried && !queryGpu)
+					this.throttleMonitor.ReleaseGpu();
+
+				ThrottleSample s = this.throttleMonitor.Sample(cpuTemp, queryGpu, gpuSensorTemp, usage);
+				return (s with { CpuPower = this.cpuPower.Read() }, queryGpu);
+			});
+		}
+		catch (Exception ex)
+		{
+			Debug.WriteLine($"Throttle monitor failed: {ex}");
+			this.gpuThermalThrottling = false;
+			return;
+		}
+
+		FrameStats? frames = this.updateFrameRate(gaming);
+		sample = this.addPower(sample, battery, onBattery, gpuSensorTemp) with
+		{
+			ThermalTarget = this.gpuThermalTargetSupported ? this.gpuThermalTarget : null,
+			GpuBoost = this.gpuAiBoostSupported ? this.gpuAiBoost : null,
+			GpuOffset = this.offsetApplied >= 0 ? this.offsetApplied : null,
+			Fps = frames?.Fps,
+			FpsLow = frames?.OnePercentLow,
+			CpuLimitMhz = this.cpuLimiter.AppliedMhz > 0 ? this.cpuLimiter.AppliedMhz : null,
+			CpuSaverMhz = this.cpuSaver.Cap > 0 ? this.cpuSaver.Cap : null,
+		};
+		this.throttleMonitor.WriteLog(sample);
+
+		this.gpuThermalThrottling = sample.IsGpuThermalThrottling;
+		this.lastGpuUse = sample.GpuUtilization;
+		this.lastGpuClock = sample.GpuSkipped ? null : sample.GpuClockMhz;
+		this.learnStockTop(sample);
+		this.lastCpuUse = sample.CpuUtilization;
+		this.lastCpuBusiest = sample.CpuBusiestCore;
+		this.lastCpuClock = sample.CpuClockMhz;
+		this.CpuThrottling = sample.IsCpuWarning;
+		this.GpuThrottling = sample.IsGpuThermalThrottling;
+		this.CpuThrottleText = ThrottleMonitor.DescribeCpu(sample);
+		this.GpuThrottleText = ThrottleMonitor.DescribeGpu(sample);
+		this.IntelGpuText = ThrottleMonitor.DescribeIntel(sample);
+
+		string history = ThrottleMonitor.DescribeStats(this.throttleMonitor.GetStats());
+		if (this.throttleLogging && this.throttleMonitor.LogError is string err)
+			history += $" (Log error: {err})";
+		this.ThrottleHistoryText = history;
+	}
+
+	#endregion
+
+	#region Frame rate
+
+	private readonly FrameRateMonitor frameRate = new();
+	private int? frameRatePid;
+	private string frameRateText;
+
+	/// <summary>
+	/// The game's frame rate, or null when no game is running.
+	/// </summary>
+	public string FrameRateText
+	{
+		get => this.frameRateText;
+		private set
+		{
+			if (this.frameRateText == value) return;
+			this.frameRateText = value;
+			this.OnPropertyChanged();
+		}
+	}
+
+	/// <summary>
+	/// The game's frame rate as a number, or null.
+	/// </summary>
+	public FrameStats? LastFrames { get; private set; }
+
+	/// <summary>
+	/// Counts the game's frames while game mode is on (Windows' own graphics events, see <see cref="FrameRateMonitor"/>).
+	/// </summary>
+	private FrameStats? updateFrameRate(bool gaming)
+	{
+		int? pid = gaming ? this.gameWatcher.GamePid : null;
+		if (pid is not int gamePid)
+		{
+			if (this.frameRate.Running)
+				this.frameRate.Stop();
+			this.frameRatePid = null;
+			this.FrameRateText = null;
+			this.LastFrames = null;
+			return null;
+		}
+
+		// Try once per game (if it can't start, say why rather than retrying every second).
+		if (this.frameRatePid != gamePid)
+		{
+			this.frameRatePid = gamePid;
+			if (!this.frameRate.Running)
+				this.frameRate.Start();
+		}
+
+		FrameStats? f = this.frameRate.Running ? this.frameRate.GetStats(gamePid) : null;
+		this.LastFrames = f;
+		if (f is FrameStats s)
+			this.FrameRateText = $"{s.Fps:F0} fps · 1% low {s.OnePercentLow:F0} fps · slowest frame {s.SlowestFrameMs:F0} ms";
+		else if (this.frameRate.Error is string err)
+			this.FrameRateText = $"Can't measure ({err})";
+		else
+			this.FrameRateText = "Waiting for frames (none in the last few seconds; a Vulkan or OpenGL game may not be visible)";
+
+		return f;
+	}
+
+	#endregion
+
+	#region Power
+
+	private string powerText = "Reading…";
+
+	/// <summary>
+	/// CPU, GPU and whole-laptop power.
+	/// </summary>
+	public string PowerText
+	{
+		get => this.powerText;
+		private set
+		{
+			if (this.powerText == value) return;
+			this.powerText = value;
+			this.OnPropertyChanged();
+		}
+	}
+
+	/// <summary>
+	/// Works out the whole-laptop power. On battery it's measured exactly (the battery's discharge rate); the part
+	/// that isn't CPU or GPU (screen, memory, SSD, fans, Wi-Fi, conversion losses) is learned from that and then used
+	/// to estimate the total when plugged in.
+	/// </summary>
+	private ThrottleSample addPower(ThrottleSample sample, BatteryStatus battery, bool onBattery, double gpuSensorTemp)
+	{
+		AeroSettings settings = AeroSettings.Default;
+		double? cpuW = sample.CpuPower;
+		double? gpuW = gpuSensorTemp <= 0.0 ? 0.0 : sample.GpuSkipped ? null : sample.GpuPower;
+		double? total = null;
+
+		if (onBattery && battery.DischargeRate > 1.0)
+		{
+			total = battery.DischargeRate;
+
+			// Learn the "rest of the laptop" while on battery, when CPU and GPU are both known.
+			if (cpuW is double c && gpuW is double g)
+			{
+				double rest = Math.Clamp(battery.DischargeRate - c - g, 3.0, 60.0);
+				settings.RestOfSystemWatts = settings.RestOfSystemWatts * 0.98 + rest * 0.02;
+				this.restLearned++;
+				if (this.restLearned % 120 == 0)
+					AeroSettings.Save();
+			}
+		}
+		else if (!onBattery && cpuW is double c2)
+		{
+			// Awake but idle GPU (not queried, so it can go back to sleep): roughly 8 W.
+			total = c2 + (gpuW ?? 8.0) + settings.RestOfSystemWatts;
+		}
+
+		double charging = !onBattery && battery.ChargeRate > 0.5 ? battery.ChargeRate : 0.0;
+		double? fromCharger = onBattery ? null : total + charging;
+
+		// Peak over the last 5 minutes (what a smaller power supply would have to cope with).
+		DateTime now = DateTime.UtcNow;
+		double? shown = onBattery ? total : fromCharger;
+		if (shown is double w)
+			this.powerHistory.Enqueue((now, w));
+		while (this.powerHistory.Count > 0 && now - this.powerHistory.Peek().time > TimeSpan.FromMinutes(5))
+			this.powerHistory.Dequeue();
+		double peak = this.powerHistory.Count > 0 ? this.powerHistory.Max(p => p.watts) : 0.0;
+
+		string cpuText = cpuW is double cw ? $"CPU {cw:F0} W" : "CPU ?";
+		string gpuText = gpuSensorTemp <= 0.0 ? "GPU asleep" : gpuW is double gw ? $"GPU {gw:F0} W" : "GPU idle";
+		string totalText;
+		if (onBattery)
+			totalText = total is double t ? $"{t:F0} W from the battery" : "on battery";
+		else if (fromCharger is double f)
+			totalText = $"≈ {f:F0} W from the charger" + (charging > 0.5 ? $" (incl. {charging:F0} W charging)" : "");
+		else
+			totalText = "total unknown";
+
+		this.PowerText = $"{cpuText} · {gpuText} · {totalText}" + (peak > 0 ? $" · peak {peak:F0} W (5 min)" : "");
+
+		return sample with
+		{
+			GpuPower = gpuW ?? sample.GpuPower,
+			SystemPower = total,
+			ChargePower = charging > 0 ? charging : null,
+			OnBattery = onBattery,
+		};
+	}
+
+	private int restLearned;
+
+	#endregion
+
+	#region GPU undervolt
+
+	public static IReadOnlyList<LimitChoice> GpuOffsetChoices { get; } =
+	[
+		new(0, "Off"),
+		new(50, "+50 MHz"),
+		new(75, "+75 MHz"),
+		new(100, "+100 MHz"),
+		new(125, "+125 MHz"),
+		new(150, "+150 MHz"),
+		new(175, "+175 MHz"),
+		new(200, "+200 MHz"),
+		new(225, "+225 MHz"),
+		new(250, "+250 MHz"),
+		new(275, "+275 MHz"),
+		new(300, "+300 MHz"),
+		new(325, "+325 MHz"),
+		new(350, "+350 MHz"),
+		new(375, "+375 MHz"),
+		new(400, "+400 MHz"),
+	];
+
+	// The RTX 3070 in the Aero 15 XC tops out at about 1740 MHz. Higher tops (other GPUs) are learned while the
+	// undervolt is off, see learnStockTop.
+	private const int defaultStockTopMhz = 1740;
+
+	private readonly GpuClockOffset gpuOffset = new();
+	private int gpuOffsetMhz;
+	private int offsetApplied;              // Offset AeroCtl has added (0 = none, -1 = unknown).
+	private int offsetBaseline;             // Offset that was there before (e.g. from the firmware's GPU boost).
+	private DateTime offsetEventsSince;     // Crashes logged after this count against the current offset.
+	private DateTime lastOffsetCheck = DateTime.MinValue;
+	private DateTime lastStableTick = DateTime.MinValue;
+	private int stableSaveCounter;
+	private bool offsetChecking;
+	private bool offsetStartupChecked;
+	private string offsetError;
+	private string offsetGameExe;
+	private (DateTime Due, DateTime Since, string Exe, int Offset)? offsetFinalCheck;
+
+	/// <summary>
+	/// Raised with a short message for the user (shown as a notification).
+	/// </summary>
+	public event EventHandler<string> Notice;
+
+	/// <summary>
+	/// GPU core clock offset to use while gaming (MHz, 0 = off). With the GPU's top speed held at its normal
+	/// maximum, this works as an undervolt: each speed runs at a lower voltage.
+	/// </summary>
+	public int GpuClockOffsetMhz
+	{
+		get => this.gpuOffsetMhz;
+		set
+		{
+			value = Math.Clamp(value, 0, 500);
+			if (this.gpuOffsetMhz == value)
+				return;
+
+			this.gpuOffsetMhz = value;
+			this.OnPropertyChanged();
+			if (!this.loading)
+			{
+				AeroSettings.Default.GpuClockOffset = value;
+				AeroSettings.Default.GpuOffsetStableMinutes = 0;
+				AeroSettings.Save();
+				AeroLog.Write(value > 0 ? $"GPU undervolt set to +{value} MHz" : "GPU undervolt turned off");
+			}
+
+			this.updateOffsetStatus();
+		}
+	}
+
+	private string gpuOffsetStatus = "";
+
+	/// <summary>
+	/// What the GPU undervolt is doing, how long it has been stable, and the last problem.
+	/// </summary>
+	public string GpuOffsetStatus
+	{
+		get => this.gpuOffsetStatus;
+		private set
+		{
+			if (this.gpuOffsetStatus == value) return;
+			this.gpuOffsetStatus = value;
+			this.OnPropertyChanged();
+		}
+	}
+
+	/// <summary>
+	/// The GPU's normal top speed (MHz); the undervolt never lets it go above this.
+	/// </summary>
+	private int stockTopMhz => Math.Max(AeroSettings.Default.GpuStockMaxMhz, defaultStockTopMhz);
+
+	private bool offsetActive => this.offsetApplied > 0 && this.offsetError == null;
+
+	private void updateOffsetStatus()
+	{
+		AeroSettings s = AeroSettings.Default;
+		string stable = formatMinutes(s.GpuOffsetStableMinutes);
+		string text;
+		if (this.offsetError != null)
+			text = $"Not working: {this.offsetError}.";
+		else if (this.gpuOffsetMhz == 0)
+			text = "Off.";
+		else if (this.offsetApplied > 0)
+			text = $"On now: +{this.offsetApplied} MHz, GPU held at or below {this.stockTopMhz} MHz. {stable} of gaming at this setting without problems.";
+		else
+			text = $"+{this.gpuOffsetMhz} MHz while gaming. {stable} of gaming at this setting without problems so far.";
+
+		if (!string.IsNullOrEmpty(s.GpuOffsetLastProblem))
+			text += $" Last problem: {s.GpuOffsetLastProblem}.";
+
+		this.GpuOffsetStatus = text;
+	}
+
+	private static string formatMinutes(double minutes) =>
+		minutes < 60.0 ? $"{minutes:F0} min" : $"{(int)(minutes / 60.0)} h {(int)(minutes % 60.0)} min";
+
+	/// <summary>
+	/// Applies the offset while gaming and removes it afterwards; watches the Windows logs for crashes while it's
+	/// on and steps it down if one happens.
+	/// </summary>
+	private async Task updateGpuOffsetAsync()
+	{
+		AeroSettings s = AeroSettings.Default;
+		DateTime now = DateTime.UtcNow;
+
+		if (!this.offsetStartupChecked)
+		{
+			this.offsetStartupChecked = true;
+			if (s.GpuOffsetInUse > 0)
+			{
+				// AeroCtl didn't get to remove the offset last time: it was closed abnormally, or Windows crashed or
+				// shut down.
+				int bad = s.GpuOffsetInUse;
+				DateTime since = s.GpuOffsetSinceUtc ?? now.AddHours(-12);
+				StabilityProblem problem = await Task.Run(() => StabilityEvents.Find(since, null));
+				s.GpuOffsetInUse = 0;
+				s.GpuOffsetSinceUtc = null;
+				AeroSettings.Save();
+				this.offsetApplied = -1; // Still in force if only AeroCtl was closed; cleared once the GPU is awake.
+
+				if (problem != null)
+					this.stepDownOffset(problem, bad);
+				else
+					AeroLog.Write("GPU undervolt: AeroCtl wasn't closed normally while it was on, but Windows logged no crash");
+			}
+		}
+
+		// A last look for a crash shortly after a gaming session (the game may have crashed and closed).
+		if (this.offsetFinalCheck is { } fc && now >= fc.Due)
+		{
+			this.offsetFinalCheck = null;
+			StabilityProblem problem = await Task.Run(() => StabilityEvents.Find(fc.Since, fc.Exe));
+			if (problem != null)
+				this.stepDownOffset(problem, fc.Offset);
+		}
+
+		bool gaming = this.gameWatcher.IsActive;
+		if (gaming && this.gameWatcher.GameName != null)
+			this.offsetGameExe = this.gameWatcher.GameName + ".exe";
+
+		int desired = gaming ? this.gpuOffsetMhz : 0;
+
+		if (this.GpuTemperature <= 0.0)
+		{
+			// Asleep: talking to it would wake it up, and the driver may forget the offset while it's off.
+			if (this.offsetApplied > 0)
+				this.offsetApplied = -1;
+			this.lastStableTick = DateTime.MinValue;
+			this.updateOffsetStatus();
+			return;
+		}
+
+		if (desired != this.offsetApplied)
+		{
+			int was = this.offsetApplied;
+
+			if (desired > 0 && was <= 0)
+			{
+				// Start of a session: keep any offset that was already there (e.g. the firmware's GPU boost).
+				int? current = await Task.Run(() => this.gpuOffset.Read());
+				this.offsetBaseline = was == 0 ? current ?? 0 : 0;
+				if (was == 0 || this.offsetEventsSince == default)
+					this.offsetEventsSince = now;
+			}
+
+			if (desired > 0)
+			{
+				// Written before applying, so a crash right after is noticed on the next start.
+				s.GpuOffsetInUse = desired;
+				s.GpuOffsetSinceUtc = this.offsetEventsSince;
+				AeroSettings.Save();
+			}
+
+			int total = desired > 0 ? this.offsetBaseline + desired : was > 0 ? this.offsetBaseline : 0;
+			bool ok = await Task.Run(() => this.gpuOffset.Set(total));
+			this.offsetError = ok ? null : this.gpuOffset.Error;
+			this.offsetApplied = desired; // Also on failure, so it isn't retried every second.
+
+			if (desired > 0)
+			{
+				if (ok)
+				{
+					AeroLog.Write($"GPU undervolt on: +{desired} MHz clock offset, GPU held at or below {this.stockTopMhz} MHz");
+				}
+				else
+				{
+					AeroLog.Write($"GPU undervolt failed: {this.offsetError}");
+					s.GpuOffsetInUse = 0;
+					s.GpuOffsetSinceUtc = null;
+					AeroSettings.Save();
+				}
+			}
+			else
+			{
+				if (ok)
+				{
+					s.GpuOffsetInUse = 0;
+					s.GpuOffsetSinceUtc = null;
+					AeroSettings.Save();
+					if (was > 0)
+						AeroLog.Write("GPU undervolt off");
+				}
+
+				if (was > 0 && this.offsetEventsSince != default)
+					this.offsetFinalCheck = (now.AddSeconds(15), this.offsetEventsSince, this.offsetGameExe, was);
+				this.offsetEventsSince = default;
+			}
+		}
+
+		if (this.offsetActive)
+		{
+			// Time at this setting without problems.
+			if (this.lastStableTick != DateTime.MinValue)
+				s.GpuOffsetStableMinutes += Math.Min(1.0, (now - this.lastStableTick).TotalMinutes);
+			this.lastStableTick = now;
+			if (++this.stableSaveCounter % 300 == 0)
+				AeroSettings.Save();
+
+			// Every 15 s: crashes in the Windows logs, and whether the driver still has the offset.
+			if (!this.offsetChecking && now - this.lastOffsetCheck >= TimeSpan.FromSeconds(15))
+			{
+				this.lastOffsetCheck = now;
+				this.offsetChecking = true;
+				DateTime since = this.offsetEventsSince;
+				string exe = this.offsetGameExe;
+				int expected = this.offsetBaseline + this.offsetApplied;
+				(StabilityProblem problem, int? actual) = await Task.Run(() => (StabilityEvents.Find(since, exe), this.gpuOffset.Read()));
+				this.offsetChecking = false;
+
+				if (problem != null)
+				{
+					this.stepDownOffset(problem, this.offsetApplied);
+				}
+				else if (actual is int a && a != expected && this.offsetApplied > 0)
+				{
+					// E.g. the driver restarted. Put it back (crashes are still looked for from the original time).
+					AeroLog.Write($"GPU undervolt: the driver dropped the offset (now {a} MHz), putting it back");
+					this.offsetApplied = -1;
+				}
+			}
+		}
+		else
+		{
+			this.lastStableTick = DateTime.MinValue;
+		}
+
+		this.updateOffsetStatus();
+	}
+
+	/// <summary>
+	/// Lowers the offset after a crash: by 50 MHz for a driver or Windows crash, 25 MHz if only the game crashed.
+	/// </summary>
+	private void stepDownOffset(StabilityProblem problem, int bad)
+	{
+		AeroSettings s = AeroSettings.Default;
+		int step = problem.Serious ? 50 : 25;
+		int next = Math.Min(this.gpuOffsetMhz, Math.Max(0, (bad - step) / 25 * 25));
+
+		s.GpuOffsetLastBad = bad;
+		s.GpuOffsetLastProblem = $"{problem.Description} at +{bad} MHz ({DateTime.Now:d MMM HH:mm})";
+		this.offsetEventsSince = DateTime.UtcNow;
+		AeroLog.Write($"GPU undervolt: {problem.Description} at +{bad} MHz, lowering it to +{next} MHz");
+
+		this.GpuClockOffsetMhz = next;
+		s.GpuOffsetStableMinutes = 0;
+		AeroSettings.Save();
+
+		this.Notice?.Invoke(this, next > 0
+			? $"{problem.Description} with the GPU undervolt at +{bad} MHz. AeroCtl lowered it to +{next} MHz."
+			: $"{problem.Description} with the GPU undervolt at +{bad} MHz. AeroCtl turned the undervolt off.");
+		this.updateOffsetStatus();
+	}
+
+	/// <summary>
+	/// Remembers the highest GPU clock seen without the undervolt (the GPU's normal top speed).
+	/// </summary>
+	private void learnStockTop(ThrottleSample sample)
+	{
+		if (this.offsetApplied != 0 || sample.GpuSkipped || sample.GpuClockMhz is not double clock)
+			return;
+		if ((this.gpuLimiter.AppliedMhz ?? 0) != 0 || clock >= 3000.0)
+			return;
+		if (clock > AeroSettings.Default.GpuStockMaxMhz)
+			AeroSettings.Default.GpuStockMaxMhz = (int)clock;
+	}
+
+	#endregion
+
+	#region Performance limits
+
+	/// <summary>
+	/// A choice in a limit drop-down.
+	/// </summary>
+	public sealed record LimitChoice(int Value, string Label);
+
+	public static IReadOnlyList<LimitChoice> CpuLimitChoices { get; } =
+	[
+		new(0, "No limit"),
+		new(4500, "4.5 GHz"),
+		new(4200, "4.2 GHz"),
+		new(4000, "4.0 GHz"),
+		new(3800, "3.8 GHz"),
+		new(3500, "3.5 GHz"),
+		new(3200, "3.2 GHz"),
+		new(3000, "3.0 GHz"),
+		new(2800, "2.8 GHz"),
+		new(2500, "2.5 GHz"),
+		new(2200, "2.2 GHz (no turbo)"),
+	];
+
+	public static IReadOnlyList<LimitChoice> GpuLimitChoices { get; } =
+	[
+		new(0, "No limit"),
+		new(1800, "1800 MHz"),
+		new(1700, "1700 MHz"),
+		new(1600, "1600 MHz"),
+		new(1500, "1500 MHz"),
+		new(1400, "1400 MHz"),
+		new(1300, "1300 MHz"),
+		new(1200, "1200 MHz"),
+		new(1100, "1100 MHz"),
+		new(1000, "1000 MHz"),
+		new(900, "900 MHz"),
+	];
+
+	private int cpuMaxMhzNormal;
+
+	/// <summary>
+	/// CPU clock cap (MHz, 0 = none) when no game is running.
+	/// </summary>
+	public int CpuMaxMhzNormal
+	{
+		get => this.cpuMaxMhzNormal;
+		set => this.setLimit(ref this.cpuMaxMhzNormal, value, s => s.CpuMaxMhzNormal = value);
+	}
+
+	private int cpuMaxMhzGaming;
+
+	/// <summary>
+	/// CPU clock cap (MHz, 0 = none) while a game is running.
+	/// </summary>
+	public int CpuMaxMhzGaming
+	{
+		get => this.cpuMaxMhzGaming;
+		set => this.setLimit(ref this.cpuMaxMhzGaming, value, s => s.CpuMaxMhzGaming = value);
+	}
+
+	private int gpuMaxMhzNormal;
+
+	/// <summary>
+	/// GPU clock cap (MHz, 0 = none) when no game is running.
+	/// </summary>
+	public int GpuMaxMhzNormal
+	{
+		get => this.gpuMaxMhzNormal;
+		set => this.setLimit(ref this.gpuMaxMhzNormal, value, s => s.GpuMaxMhzNormal = value);
+	}
+
+	private int gpuMaxMhzGaming;
+
+	/// <summary>
+	/// GPU clock cap (MHz, 0 = none) while a game is running.
+	/// </summary>
+	public int GpuMaxMhzGaming
+	{
+		get => this.gpuMaxMhzGaming;
+		set => this.setLimit(ref this.gpuMaxMhzGaming, value, s => s.GpuMaxMhzGaming = value);
+	}
+
+	private void setLimit(ref int field, int value, Action<AeroSettings> save, [CallerMemberName] string name = null)
+	{
+		field = Math.Max(0, value);
+		this.OnPropertyChanged(name);
+
+		if (!this.loading)
+		{
+			save(AeroSettings.Default);
+			AeroSettings.Save();
+		}
+	}
+
+	public static IReadOnlyList<LimitChoice> GpuTempTargetChoices { get; } =
+	[
+		new(0, "Off (NVIDIA's 87 °C limit; 80 °C with auto balance)"),
+		new(83, "83 °C"),
+		new(80, "80 °C"),
+		new(78, "78 °C"),
+		new(75, "75 °C"),
+	];
+
+	private int gpuTempTargetGaming;
+
+	/// <summary>
+	/// While gaming, keep the GPU at or below this temperature by adjusting its clock (0 = off).
+	/// </summary>
+	public int GpuTempTargetGaming
+	{
+		get => this.gpuTempTargetGaming;
+		set
+		{
+			this.setLimit(ref this.gpuTempTargetGaming, value, s => s.GpuTempTargetGaming = value);
+			if (value <= 0)
+				this.gpuGovernor.Reset();
+		}
+	}
+
+	private bool autoBalance = true;
+
+	/// <summary>
+	/// While gaming, share the cooling between CPU and GPU automatically (replaces the fixed gaming limits).
+	/// </summary>
+	public bool AutoBalance
+	{
+		get => this.autoBalance;
+		set
+		{
+			this.autoBalance = value;
+			this.OnPropertyChanged();
+			this.OnPropertyChanged(nameof(this.FixedGamingLimits));
+			this.OnPropertyChanged(nameof(this.GameThermalTargetEditable));
+			if (!this.loading)
+			{
+				AeroSettings.Default.AutoBalance = value;
+				AeroSettings.Save();
+
+				// Mid-game: hand the thermal target over to (or back from) auto balance.
+				this.resetAutoThermal();
+				if (this.gameWatcher.IsActive)
+					this.requestThermalTarget();
+			}
+		}
+	}
+
+	/// <summary>
+	/// Whether the fixed "while gaming" limits are in use (not replaced by auto balance).
+	/// </summary>
+	public bool FixedGamingLimits => !this.autoBalance;
+
+	private bool cpuPowerSaving = true;
+
+	/// <summary>
+	/// Outside games, let the CPU slow down when it isn't busy (instead of the power plan's always-full-speed).
+	/// </summary>
+	public bool CpuPowerSaving
+	{
+		get => this.cpuPowerSaving;
+		set
+		{
+			this.cpuPowerSaving = value;
+			this.OnPropertyChanged();
+			if (!this.loading)
+			{
+				AeroSettings.Default.CpuPowerSaving = value;
+				AeroSettings.Save();
+			}
+		}
+	}
+
+	private readonly FrameRateCpuSaver cpuSaver = new();
+	private bool frameRateCpuSaver;
+
+	/// <summary>
+	/// While gaming with auto balance: use the frame rate to run the CPU only as fast as the game needs (see
+	/// <see cref="Limits.FrameRateCpuSaver"/>). Off by default.
+	/// </summary>
+	public bool FrameRateCpuSaver
+	{
+		get => this.frameRateCpuSaver;
+		set
+		{
+			if (this.frameRateCpuSaver == value) return;
+			this.frameRateCpuSaver = value;
+			this.OnPropertyChanged();
+			if (!value)
+				this.cpuSaver.Reset();
+			if (!this.loading)
+			{
+				AeroSettings.Default.FrameRateCpuSaver = value;
+				AeroSettings.Save();
+				AeroLog.Write($"CPU saver (GPU heat) set to {(value ? "on" : "off")} by the user");
+			}
+		}
+	}
+
+	/// <summary>
+	/// Whether the "while gaming" thermal target box is in use (otherwise auto balance switches it itself).
+	/// </summary>
+	public bool GameThermalTargetEditable => !(this.autoBalance && this.autoBalanceThermalTarget) && this.gpuThermalTargetSupported;
+
+	private bool autoBalanceThermalTarget = true;
+
+	/// <summary>
+	/// Whether auto balance may turn the aggressive thermal target on when the GPU gets near its limit.
+	/// </summary>
+	public bool AutoBalanceThermalTarget
+	{
+		get => this.autoBalanceThermalTarget;
+		set
+		{
+			this.autoBalanceThermalTarget = value;
+			this.OnPropertyChanged();
+			this.OnPropertyChanged(nameof(this.GameThermalTargetEditable));
+			if (!this.loading)
+			{
+				AeroSettings.Default.AutoBalanceThermalTarget = value;
+				AeroSettings.Save();
+
+				this.resetAutoThermal();
+				if (this.gameWatcher.IsActive)
+					this.requestThermalTarget();
+			}
+		}
+	}
+
+	private int balancePriority = 75;
+
+	/// <summary>
+	/// 0 = give the cooling to the CPU, 100 = give it to the GPU.
+	/// </summary>
+	public int BalancePriority
+	{
+		get => this.balancePriority;
+		set => this.setLimit(ref this.balancePriority, Math.Clamp(value, 0, 100), s => s.BalancePriority = Math.Clamp(value, 0, 100));
+	}
+
+	public static IReadOnlyList<LimitChoice> CpuTempTargetChoices { get; } =
+	[
+		new(95, "95 °C"),
+		new(90, "90 °C"),
+		new(85, "85 °C"),
+		new(80, "80 °C"),
+	];
+
+	private int cpuTempTarget = 85;
+
+	/// <summary>
+	/// Auto balance keeps the CPU at or below this temperature (°C).
+	/// </summary>
+	public int CpuTempTarget
+	{
+		get => this.cpuTempTarget;
+		set => this.setLimit(ref this.cpuTempTarget, value, s => s.CpuTempTarget = value);
+	}
+
+	private string limitStatus = "";
+
+	/// <summary>
+	/// What the CPU/GPU limits are doing right now.
+	/// </summary>
+	public string LimitStatus
+	{
+		get => this.limitStatus;
+		private set
+		{
+			if (this.limitStatus == value) return;
+			this.limitStatus = value;
+			this.OnPropertyChanged();
+		}
+	}
+
+	private bool limitError;
+
+	public bool LimitError
+	{
+		get => this.limitError;
+		private set
+		{
+			if (this.limitError == value) return;
+			this.limitError = value;
+			this.OnPropertyChanged();
+		}
+	}
+
+	private async Task updateLimitsAsync(int gpuLimit, bool gpuLimitInUse)
+	{
+		bool gaming = this.gameWatcher.IsActive;
+		bool balancing = gaming && this.autoBalance;
+		int cpuLimit = gaming ? this.cpuMaxMhzGaming : this.cpuMaxMhzNormal;
+		bool gpuAwake = this.GpuTemperature > 0.0;
+		int target = gaming ? this.gpuTempTargetGaming : 0;
+		int governorCap = 0;
+		int fixedCap = gpuLimit;
+
+		if (balancing)
+		{
+			// Auto balance replaces the fixed "while gaming" limits and the GPU temperature target.
+			int gpuTarget = this.balancerGpuTarget;
+			this.updateAutoThermalTarget(gpuTarget);
+			this.balancer.Update(
+				new BalancerInputs(this.CpuTemperature, this.GpuTemperature, this.lastCpuUse, this.lastCpuBusiest,
+					this.lastCpuClock, this.lastGpuUse, this.lastGpuClock),
+				this.balancePriority / 100.0, gpuTarget, this.cpuTempTarget, this.gpuThermalTarget);
+
+			cpuLimit = this.balancer.CpuCap;
+			gpuLimit = this.balancer.GpuCap;
+			target = gpuTarget;
+			this.gpuGovernor.Reset();
+
+			// Optional: while heat holds the GPU back, slow the CPU further if it has room (never higher than auto
+			// balance), so its heat goes to the GPU.
+			if (this.frameRateCpuSaver)
+			{
+				bool gpuHeldByHeat = (this.balancer.GpuCap is > 0 and < 1500 || this.gpuThermalTarget) && !this.balancer.CpuLimited;
+				this.cpuSaver.Update(this.lastGpuUse, this.lastCpuBusiest, this.lastCpuUse, this.lastCpuClock, cpuLimit, gpuHeldByHeat);
+				if (this.cpuSaver.Cap > 0)
+					cpuLimit = cpuLimit > 0 ? Math.Min(cpuLimit, this.cpuSaver.Cap) : this.cpuSaver.Cap;
+			}
+			else
+			{
+				this.cpuSaver.Reset();
+			}
+		}
+		else
+		{
+			this.balancer.Reset();
+			this.cpuSaver.Reset();
+			if (this.autoThermalOn)
+				this.resetAutoThermal();
+
+			// Temperature target (while gaming): its cap and the fixed cap, whichever is lower.
+			governorCap = this.gpuGovernor.Update(target, this.GpuTemperature, this.lastGpuUse, this.lastGpuClock);
+			if (governorCap > 0)
+				gpuLimit = gpuLimit > 0 ? Math.Min(gpuLimit, governorCap) : governorCap;
+		}
+
+		// GPU undervolt: keep the GPU at or below its normal top speed, so the offset only ever lowers the voltage
+		// (higher-than-normal clocks in light scenes are where offsets usually crash).
+		if (this.offsetActive)
+			gpuLimit = gpuLimit > 0 ? Math.Min(gpuLimit, this.stockTopMhz) : this.stockTopMhz;
+
+		// Outside games, let the CPU slow down when it isn't busy; while gaming, the plan's full-speed settings (with
+		// the minimum state equal to a CPU limit below the base speed, or Windows would ignore that limit).
+		this.cpuLimiter.Apply(cpuLimit, this.lastCpuClock);
+		this.cpuEfficiency.Apply(this.cpuPowerSaving && !gaming, this.cpuLimiter.AppliedState);
+
+		if (gpuLimitInUse || target > 0 || balancing || this.offsetActive || this.gpuLimiter.AppliedMhz is > 0)
+			await Task.Run(() => this.gpuLimiter.Update(gpuLimit, gpuAwake));
+
+		if (balancing)
+		{
+			string c = cpuLimit > 0 ? $"CPU {cpuLimit / 1000.0:0.0} GHz" : "CPU free";
+			string g = gpuLimit > 0 ? $"GPU {gpuLimit} MHz" : "GPU free";
+			if (this.gpuThermalTarget)
+				g += this.autoThermalOn ? ", thermal target on (auto)" : ", thermal target on";
+			string err = this.cpuLimiter.Error ?? this.gpuLimiter.Error;
+			this.LimitStatus = err != null
+				? $"Auto balance problem: {err}"
+				: $"Auto balance: {c}, {g} · CPU {this.CpuTemperature:F0} °C, GPU {this.GpuTemperature:F0} °C (target {target} °C) · {this.balancer.Reason}"
+				  + (this.frameRateCpuSaver && this.cpuSaver.Reason.Length > 0 ? $" · CPU saver: {this.cpuSaver.Reason}" : "");
+			this.LimitError = err != null;
+			return;
+		}
+
+		// Status line.
+		string when = gaming ? "while gaming" : "now";
+		string cpu = this.cpuLimiter.Error != null
+			? $"CPU limit failed: {this.cpuLimiter.Error}"
+			: cpuLimit > 0 ? $"CPU capped at {cpuLimit / 1000.0:0.0} GHz {when}" : $"CPU not limited {when}";
+
+		string gpu;
+		if (governorCap > 0 && governorCap == gpuLimit && this.gpuLimiter.Error == null)
+			gpu = $"GPU held at {governorCap} MHz to stay near {target} °C";
+		else if (target > 0 && gpuLimit <= 0)
+			gpu = fixedCap > 0 ? $"GPU capped at {fixedCap} MHz" : $"GPU free (below {target} °C)";
+		else if (gpuLimit <= 0)
+			gpu = "GPU not limited";
+		else if (this.gpuLimiter.Error != null)
+			gpu = $"GPU limit failed: {this.gpuLimiter.Error}";
+		else if (!gpuAwake)
+			gpu = $"GPU cap {gpuLimit} MHz (applied when the GPU wakes up)";
+		else
+			gpu = $"GPU capped at {gpuLimit} MHz";
+
+		this.LimitStatus = $"{cpu} · {gpu}";
+		if (this.cpuEfficiency.Error != null)
+			this.LimitStatus += $" · CPU power saving failed: {this.cpuEfficiency.Error}";
+		this.LimitError = this.cpuLimiter.Error != null || this.cpuEfficiency.Error != null || (gpuLimit > 0 && this.gpuLimiter.Error != null);
+	}
+
+	#endregion
+
+	#region Keyboard lighting
+
+	public static IReadOnlyList<KeyboardEffectChoice> KeyboardEffectChoices => KeyboardLighting.Choices;
+
+	public sealed record PresetColorChoice(RgbEffectColor Value, string Label);
+
+	public static IReadOnlyList<PresetColorChoice> KeyboardPresetColors { get; } =
+	[
+		new(RgbEffectColor.White, "White"),
+		new(RgbEffectColor.Red, "Red"),
+		new(RgbEffectColor.Orange, "Orange"),
+		new(RgbEffectColor.Yellow, "Yellow"),
+		new(RgbEffectColor.Green, "Green"),
+		new(RgbEffectColor.Blue, "Blue"),
+		new(RgbEffectColor.Purple, "Purple"),
+		new(RgbEffectColor.Random, "Random"),
+	];
+
+	public static IReadOnlyList<LimitChoice> KeyboardDirections { get; } =
+	[
+		new(1, "→ Right"),
+		new(2, "← Left"),
+		new(3, "↑ Up"),
+		new(4, "↓ Down"),
+	];
+
+	private string keyboardEffect = KeyboardLighting.LeaveId;
+
+	public string KeyboardEffect
+	{
+		get => this.keyboardEffect;
+		set
+		{
+			this.keyboardEffect = KeyboardLighting.Find(value).Id;
+			this.OnPropertyChanged();
+			this.OnPropertyChanged(nameof(this.KeyboardChoice));
+			this.saveKeyboard();
+		}
+	}
+
+	/// <summary>
+	/// The selected effect (for showing only the settings it uses).
+	/// </summary>
+	public KeyboardEffectChoice KeyboardChoice => KeyboardLighting.Find(this.keyboardEffect);
+
+	private RgbEffectColor keyboardPresetColor = RgbEffectColor.White;
+
+	public RgbEffectColor KeyboardPresetColor
+	{
+		get => this.keyboardPresetColor;
+		set
+		{
+			this.keyboardPresetColor = value;
+			this.OnPropertyChanged();
+			this.saveKeyboard();
+		}
+	}
+
+	private int keyboardSpeed = 5;
+
+	public int KeyboardSpeed
+	{
+		get => this.keyboardSpeed;
+		set
+		{
+			this.keyboardSpeed = Math.Clamp(value, 1, 10);
+			this.OnPropertyChanged();
+			this.saveKeyboard();
+		}
+	}
+
+	private int keyboardDirection = 1;
+
+	public int KeyboardDirection
+	{
+		get => this.keyboardDirection;
+		set
+		{
+			this.keyboardDirection = Math.Clamp(value, 1, 4);
+			this.OnPropertyChanged();
+			this.saveKeyboard();
+		}
+	}
+
+	private string keyboardColor1 = "#00A0FF";
+
+	public string KeyboardColor1
+	{
+		get => this.keyboardColor1;
+		set
+		{
+			this.keyboardColor1 = value;
+			this.OnPropertyChanged();
+			this.OnPropertyChanged(nameof(this.KeyboardColor1Brush));
+			this.saveKeyboard();
+		}
+	}
+
+	private string keyboardColor2 = "#FF2878";
+
+	public string KeyboardColor2
+	{
+		get => this.keyboardColor2;
+		set
+		{
+			this.keyboardColor2 = value;
+			this.OnPropertyChanged();
+			this.OnPropertyChanged(nameof(this.KeyboardColor2Brush));
+			this.saveKeyboard();
+		}
+	}
+
+	private string keyboardGameKeysColor = "#FF5000";
+
+	public string KeyboardGameKeysColor
+	{
+		get => this.keyboardGameKeysColor;
+		set
+		{
+			this.keyboardGameKeysColor = value;
+			this.OnPropertyChanged();
+			this.OnPropertyChanged(nameof(this.KeyboardGameKeysBrush));
+			this.saveKeyboard();
+		}
+	}
+
+	private bool keyboardHighlightGameKeys = true;
+
+	public bool KeyboardHighlightGameKeys
+	{
+		get => this.keyboardHighlightGameKeys;
+		set
+		{
+			this.keyboardHighlightGameKeys = value;
+			this.OnPropertyChanged();
+			this.saveKeyboard();
+		}
+	}
+
+	public System.Windows.Media.Brush KeyboardColor1Brush => toBrush(this.keyboardColor1);
+	public System.Windows.Media.Brush KeyboardColor2Brush => toBrush(this.keyboardColor2);
+	public System.Windows.Media.Brush KeyboardGameKeysBrush => toBrush(this.keyboardGameKeysColor);
+
+	private static System.Windows.Media.Brush toBrush(string hex)
+	{
+		try
+		{
+			return new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(hex));
+		}
+		catch (Exception)
+		{
+			return System.Windows.Media.Brushes.Gray;
+		}
+	}
+
+	private string keyboardStatus;
+
+	/// <summary>
+	/// Keyboard lighting problem, or null.
+	/// </summary>
+	public string KeyboardStatus
+	{
+		get => this.keyboardStatus;
+		private set
+		{
+			if (this.keyboardStatus == value) return;
+			this.keyboardStatus = value;
+			this.OnPropertyChanged();
+		}
+	}
+
+	private void saveKeyboard()
+	{
+		if (this.loading)
+			return;
+
+		AeroSettings s = AeroSettings.Default;
+		s.KeyboardEffect = this.keyboardEffect;
+		s.KeyboardPresetColor = (int)this.keyboardPresetColor;
+		s.KeyboardSpeed = this.keyboardSpeed;
+		s.KeyboardDirection = this.keyboardDirection;
+		s.KeyboardColor1 = this.keyboardColor1;
+		s.KeyboardColor2 = this.keyboardColor2;
+		s.KeyboardGameKeysColor = this.keyboardGameKeysColor;
+		s.KeyboardHighlightGameKeys = this.keyboardHighlightGameKeys;
+		AeroSettings.Save();
+	}
+
+	/// <summary>
+	/// Sends the keyboard lighting again (e.g. after sleep, when the keyboard may have reset itself).
+	/// </summary>
+	public void InvalidateKeyboard() => this.keyboard.Invalidate();
+
+	private async Task updateKeyboardAsync()
+	{
+		KeyboardLightingSettings settings = new(
+			this.keyboardEffect, this.keyboardPresetColor, this.keyboardSpeed, this.keyboardDirection,
+			this.keyboardColor1, this.keyboardColor2, this.keyboardHighlightGameKeys, this.keyboardGameKeysColor);
+
+		await this.keyboard.ApplyAsync(settings, Math.Max(this.CpuTemperature, this.GpuTemperature), this.gameWatcher.IsActive);
+		this.KeyboardStatus = this.keyboard.Error;
+	}
+
+	#endregion
+
+	#region Tray icon
+
+	public static IReadOnlyList<LimitChoice> TrayIconModes { get; } =
+	[
+		new(0, "AeroCtl logo"),
+		new(1, "CPU and GPU temps"),
+		new(2, "Hottest temp"),
+		new(3, "CPU temp"),
+		new(4, "GPU temp"),
+	];
+
+	private int trayIconMode = 1;
+
+	/// <summary>
+	/// What the tray icon shows (see <see cref="TrayIconModes"/>).
+	/// </summary>
+	public int TrayIconMode
+	{
+		get => this.trayIconMode;
+		set
+		{
+			this.trayIconMode = Math.Clamp(value, 0, 4);
+			this.OnPropertyChanged();
+
+			if (!this.loading)
+			{
+				AeroSettings.Default.TrayIconMode = this.trayIconMode;
+				AeroSettings.Save();
+			}
+		}
+	}
+
+	#endregion
+
+	#region Readable status
+
+	/// <summary>
+	/// GPU temperature for display; the laptop reports 0 while the GPU is switched off.
+	/// </summary>
+	public string GpuTemperatureText => this.GpuTemperature > 0.0 ? $"{this.GpuTemperature:F0} °C" : "asleep";
+
+	/// <summary>
+	/// Short status for the tray icon tooltip (max. 127 characters).
+	/// </summary>
+	public string TrayText
+	{
+		get
+		{
+			string text = $"AeroCtl Plus – CPU {this.CpuTemperature:F0} °C, GPU {this.GpuTemperatureText}\nFans: {describeProfile(this.EffectiveFanProfile)}";
+			if (this.gameWatcher.IsActive)
+				text += $"\nGame mode: {this.gameWatcher.GameName}";
+			return text.Length > 127 ? text[..127] : text;
 		}
 	}
 
@@ -1047,6 +3070,33 @@ public class AeroController : INotifyPropertyChanged
 		this.autoStaticControl = new AutoStaticControl(this);
 		this.updating = new AsyncLocal<bool>();
 		this.updates = new ConcurrentQueue<Func<Task>>();
+
+		AeroSettings.Default.CpuFrequencyOriginals ??= new Dictionary<string, uint[]>();
+		this.cpuLimiter = new CpuFrequencyLimiter(AeroSettings.Default.CpuFrequencyOriginals, AeroSettings.Save);
+		AeroSettings.Default.CpuEfficiencyOriginals ??= new Dictionary<string, uint[]>();
+		this.cpuEfficiency = new CpuEfficiency(AeroSettings.Default.CpuEfficiencyOriginals, AeroSettings.Save);
+		this.cpuEfficiency.Changed += (_, msg) => AeroLog.Write(msg);
+		this.cpuLimiter.Changed += (_, msg) =>
+		{
+			// Auto balance moves the CPU limit every few seconds; don't fill the log with that.
+			DateTime now = DateTime.UtcNow;
+			if (msg.Contains("removed") || now - this.lastCpuLimitLog > TimeSpan.FromSeconds(30))
+			{
+				this.lastCpuLimitLog = now;
+				AeroLog.Write(msg);
+			}
+		};
+		this.keyboard = new KeyboardLighting(() => this.Aero.Keyboard.Rgb);
+		this.gpuLimiter.Changed += (_, msg) =>
+		{
+			// The temperature target nudges the cap every few seconds; don't fill the log with that.
+			DateTime now = DateTime.UtcNow;
+			if (msg.Contains("failed") || msg.Contains("removed") || now - this.lastGpuLimitLog > TimeSpan.FromSeconds(30))
+			{
+				this.lastGpuLimitLog = now;
+				AeroLog.Write(msg);
+			}
+		};
 	}
 
 	#endregion
@@ -1069,7 +3119,39 @@ public class AeroController : INotifyPropertyChanged
 			this.ChargeStopEnabled = s.ChargeStop >= 0;
 			this.ChargeStop = s.ChargeStop >= 0 ? s.ChargeStop : 97;
 			this.SoftwareFanConfig = s.SoftwareFanConfig ?? new FanConfig();
+			this.DesktopFanConfig = s.DesktopFanConfig ?? FanConfig.CreateQuietPreset();
 			this.AutoStaticControl = s.AutoStaticControl;
+			this.AutoGameMode = s.AutoGameMode;
+			this.GameFanProfile = Enum.IsDefined(typeof(FanProfile), s.GameFanProfile) ? (FanProfile)s.GameFanProfile : FanProfile.Gaming;
+			this.GameThermalTarget = s.GameThermalTarget;
+			this.GameDetectByGpu = s.GameDetectByGpu;
+			this.loadList(this.GameList, s.GameExeList);
+			this.loadList(this.NotGameList, s.NotGameList);
+			this.saveGameLists();
+			this.ThrottleLogging = s.ThrottleLogging;
+			this.thermalTargetChoice = s.ThermalTarget;
+			this.OnPropertyChanged(nameof(this.NormalThermalTarget));
+			this.TrayIconMode = s.TrayIconMode;
+			this.CpuMaxMhzNormal = s.CpuMaxMhzNormal;
+			this.CpuMaxMhzGaming = s.CpuMaxMhzGaming;
+			this.GpuMaxMhzNormal = s.GpuMaxMhzNormal;
+			this.GpuMaxMhzGaming = s.GpuMaxMhzGaming;
+			this.GpuTempTargetGaming = s.GpuTempTargetGaming;
+			this.AutoBalance = s.AutoBalance;
+			this.AutoBalanceThermalTarget = s.AutoBalanceThermalTarget;
+			this.GpuClockOffsetMhz = s.GpuClockOffset;
+			this.CpuPowerSaving = s.CpuPowerSaving;
+			this.FrameRateCpuSaver = s.FrameRateCpuSaver;
+			this.BalancePriority = s.BalancePriority;
+			this.CpuTempTarget = s.CpuTempTarget is >= 70 and <= 100 ? s.CpuTempTarget : 85;
+			this.KeyboardEffect = s.KeyboardEffect;
+			this.KeyboardPresetColor = Enum.IsDefined(typeof(RgbEffectColor), s.KeyboardPresetColor) ? (RgbEffectColor)s.KeyboardPresetColor : RgbEffectColor.White;
+			this.KeyboardSpeed = s.KeyboardSpeed;
+			this.KeyboardDirection = s.KeyboardDirection;
+			this.KeyboardColor1 = s.KeyboardColor1;
+			this.KeyboardColor2 = s.KeyboardColor2;
+			this.KeyboardGameKeysColor = s.KeyboardGameKeysColor;
+			this.KeyboardHighlightGameKeys = s.KeyboardHighlightGameKeys;
 		}
 		finally
 		{
@@ -1080,7 +3162,7 @@ public class AeroController : INotifyPropertyChanged
 
 	private async Task applyFanProfileAsync()
 	{
-		FanProfile newProfile = this.FanProfile;
+		FanProfile newProfile = this.EffectiveFanProfile;
 		Debug.WriteLine($"Applying fan profile {newProfile}");
 
 		if (this.swFanController != null)
@@ -1091,6 +3173,61 @@ public class AeroController : INotifyPropertyChanged
 			await swCtl.StopAsync();
 		}
 
+		if (newProfile == FanProfile.Software)
+		{
+			// Make sure the temperatures are fresh before the software fan starts.
+			await this.readTemperaturesAsync();
+			bool gamingCurve = this.gameWatcher.IsActive;
+			this.swFanController = new SoftwareFanController(gamingCurve ? this.SoftwareFanConfig : this.DesktopFanConfig, new FanProviderImpl(this))
+			{
+				Log = AeroLog.Write,
+			};
+			AeroLog.Write($"Fan profile Software applied ({(gamingCurve ? "gaming" : "desktop")} curve)");
+
+			// Some firmware fan modes also switch the thermal target; keep the user's (or game mode's) choice.
+			this.requestThermalTarget();
+			return;
+		}
+
+		await this.setHardwareFanProfileAsync(newProfile);
+
+		AeroLog.Write($"Fan profile {newProfile} applied");
+
+		// The hardware fan modes switch the thermal target too (Quiet = on, Normal/Gaming = off). Put back the
+		// remembered choice (or game mode's) every time a profile is applied, e.g. after sleep or unlocking the PC.
+		this.requestThermalTarget();
+	}
+
+	private async Task applyPendingThermalTargetAsync()
+	{
+		if (this.pendingThermalTarget is not bool value)
+			return;
+
+		this.pendingThermalTarget = null;
+
+		if (this.Aero.Gpu is not P7GpuController gpu || !this.GpuThermalTargetSupported)
+			return;
+
+		try
+		{
+			await gpu.SetThermalTargetEnabledAsync(value);
+
+			// Called while updating, so this only updates the UI.
+			this.GpuThermalTarget = value;
+			this.OnPropertyChanged(nameof(this.GameModeSummary));
+			AeroLog.Write($"Thermal target set to {(value ? "on" : "off")}");
+
+			// Changing the thermal target can make the firmware take fan control back; remind it of the software fan speed.
+			this.swFanController?.Reassert();
+		}
+		catch (Exception ex)
+		{
+			Debug.WriteLine($"Could not set thermal target: {ex}");
+		}
+	}
+
+	private async Task setHardwareFanProfileAsync(FanProfile newProfile)
+	{
 		switch (newProfile)
 		{
 			case FanProfile.Quiet:
@@ -1111,18 +3248,34 @@ public class AeroController : INotifyPropertyChanged
 			case FanProfile.Custom:
 				await this.Aero.Fans.SetCustomAsync();
 				break;
-			case FanProfile.Software:
-				this.swFanController = new SoftwareFanController(this.SoftwareFanConfig, new FanProviderImpl(this));
-				break;
 			default:
 				throw new InvalidEnumArgumentException(nameof(this.FanProfile), (int)newProfile, typeof(FanProfile));
 		}
 	}
 
+	private async Task readTemperaturesAsync()
+	{
+		this.CpuTemperature = await this.Aero.Cpu.GetTemperatureAsync();
+		this.GpuTemperature = await this.Aero.Gpu.GetTemperatureAsync() ?? 0.0;
+		Interlocked.Exchange(ref this.temperatureTimestamp, Stopwatch.GetTimestamp());
+	}
+
 	public async Task UpdateAsync(UpdateMode mode)
 	{
+		// Game detection first, so its changes are applied in this same update.
+		await this.updateGameModeAsync();
+
+		bool changedSomething = false;
 		while (this.updates.TryDequeue(out Func<Task> updateFunc))
+		{
 			await updateFunc();
+			changedSomething = true;
+		}
+
+		// Firmware settings changed by the user (thermal target, GPU boost, ...) can reset the fans; re-send the
+		// software fan speed.
+		if (changedSomething)
+			this.swFanController?.Reassert();
 
 		Debug.Assert(!this.updating.Value);
 
@@ -1141,22 +3294,49 @@ public class AeroController : INotifyPropertyChanged
 					this.KeyboardFwVersion = await this.Aero.Keyboard.Rgb.GetFirmwareVersionAsync();
 			}
 
-			if (mode >= UpdateMode.Normal)
+			// Apply fan profile changes in any mode (game mode can switch profiles while the window is hidden).
+			if (this.FanProfileInvalid)
 			{
-				if (this.FanProfileInvalid)
+				this.FanProfileInvalid = false;
+				try
 				{
-					this.FanProfileInvalid = false;
+					await this.applyFanProfileAsync();
+					this.FanException = null;
+				}
+				catch (Exception ex)
+				{
+					this.FanException = ex;
+				}
+			}
+
+			if (this.Aero.Gpu is P7GpuController gpuCaps)
+			{
+				// Needed from the start, not only once the window has been opened: without it, the thermal target
+				// wasn't put back after startup (Quiet mode left it on) and auto balance couldn't switch it from the tray.
+				this.GpuThermalTargetSupported = gpuCaps.ThermalTargetSupported ?? true;
+				this.GpuAiBoostSupported = gpuCaps.AiBoostSupported ?? true;
+
+				if (!this.gpuStateRead)
+				{
+					this.gpuStateRead = true;
 					try
 					{
-						await this.applyFanProfileAsync();
-						this.FanException = null;
+						if (this.GpuAiBoostSupported)
+							this.GpuAiBoost = await gpuCaps.GetAiBoostEnabledAsync();
+						if (this.GpuThermalTargetSupported && this.pendingThermalTarget == null)
+							this.GpuThermalTarget = await gpuCaps.GetThermalTargetEnabledAsync();
 					}
 					catch (Exception ex)
 					{
-						this.FanException = ex;
+						Debug.WriteLine($"Could not read GPU settings: {ex}");
 					}
 				}
+			}
 
+			await this.applyPendingThermalTargetAsync();
+
+			if (mode >= UpdateMode.Normal)
+			{
 				if (this.Aero.Gpu is P7GpuController newGpu)
 				{
 					this.GpuConfigAvailable = true;
@@ -1172,6 +3352,15 @@ public class AeroController : INotifyPropertyChanged
 					this.GpuPowerConfig = this.GpuPowerConfigSupported && await newGpu.GetPowerConfigAsync();
 					this.GpuDynamicBoost = this.GpuDynamicBoostSupported && await newGpu.GetDynamicBoostAsync();
 					this.GpuThermalTarget = this.GpuThermalTargetSupported && await newGpu.GetThermalTargetEnabledAsync();
+
+					// First run with this version: remember whatever the current fan profile set up.
+					if (this.thermalTargetChoice == null && this.GpuThermalTargetSupported && this.pendingThermalTarget == null)
+					{
+						this.thermalTargetChoice = this.gpuThermalTarget;
+						AeroSettings.Default.ThermalTarget = this.gpuThermalTarget;
+						AeroSettings.Save();
+						this.OnPropertyChanged(nameof(this.NormalThermalTarget));
+					}
 				}
 
 				(this.FanRpm1, this.FanRpm2) = await this.Aero.Fans.GetRpmAsync();
@@ -1203,12 +3392,32 @@ public class AeroController : INotifyPropertyChanged
 				this.HibernationUsbChargeSupported = this.HibernationUsbCharge != null;
 			}
 
-			if (mode >= UpdateMode.Normal || this.fanProfile == FanProfile.Software)
+			bool softwareFan = this.swFanController != null;
+			bool monitor = mode >= UpdateMode.Normal || this.gameWatcher.IsActive || this.throttleLogging;
+			int gpuLimit = this.gameWatcher.IsActive ? this.gpuMaxMhzGaming : this.gpuMaxMhzNormal;
+			bool gpuLimitInUse = this.gpuMaxMhzGaming > 0 || this.gpuMaxMhzNormal > 0;
+
+			bool keyboardTemps = this.keyboardEffect == KeyboardLighting.TemperatureId;
+			bool trayTemps = this.trayIconMode != 0;
+
+			if (monitor || softwareFan || gpuLimitInUse || keyboardTemps || trayTemps)
 			{
-				// Only update if UI is visible or software fan is on.
-				this.CpuTemperature = await this.Aero.Cpu.GetTemperatureAsync();
-				this.GpuTemperature = await this.Aero.Gpu.GetTemperatureAsync() ?? 0.0;
+				// Only update if UI is visible, software fan is on, a game is running, the log is on, or the GPU limit
+				// needs to know whether the GPU is awake. (These come from the laptop's controller chip and don't wake the GPU.)
+				await this.readTemperaturesAsync();
 			}
+
+			if (monitor)
+				await this.updateThrottleMonitorAsync();
+			else
+				this.gpuThermalThrottling = false;
+
+			await this.updateGpuOffsetAsync();
+			await this.updateLimitsAsync(gpuLimit, gpuLimitInUse);
+			await this.updateKeyboardAsync();
+
+			this.SoftwareFanStatus = this.swFanController?.Status;
+			this.OnPropertyChanged(nameof(this.GameModeSummary));
 
 			if (mode >= UpdateMode.Normal || this.DisplayFrequencyDc > 0 || this.DisplayFrequencyAc > 0)
 			{
@@ -1247,11 +3456,61 @@ public class AeroController : INotifyPropertyChanged
 
 	public async ValueTask DisposeAsync()
 	{
+		bool gameWasActive = this.gameWatcher.IsActive;
+		FanProfile effective = this.EffectiveFanProfile;
+		this.gameWatcher.Reset();
+		this.frameRate.Dispose();
+
 		if (this.swFanController != null)
 		{
 			await this.swFanController.StopAsync();
 			this.swFanController = null;
 		}
+
+		if (gameWasActive)
+		{
+			// Undo game mode so the laptop is left the way the user set it. Fan profile first, because the
+			// hardware fan modes change the thermal target too.
+			try
+			{
+				// The software fan is reset to 'Normal' by the app on exit, so only hardware profiles need restoring here.
+				if (effective != this.fanProfile && this.fanProfile != FanProfile.Software)
+					await this.setHardwareFanProfileAsync(this.fanProfile);
+			}
+			catch (Exception ex)
+			{
+				Debug.WriteLine($"Could not restore fan profile: {ex}");
+			}
+
+			try
+			{
+				if (this.thermalTargetChoice is bool choice && this.Aero.Gpu is P7GpuController gpu)
+					await gpu.SetThermalTargetEnabledAsync(choice);
+			}
+			catch (Exception ex)
+			{
+				Debug.WriteLine($"Could not restore thermal target: {ex}");
+			}
+		}
+
+		// Leave the CPU and GPU unlimited when AeroCtl isn't running, and the power plan as it was.
+		this.cpuLimiter.Restore();
+		this.cpuEfficiency.Restore();
+
+		if (this.offsetApplied != 0)
+		{
+			int restore = this.offsetApplied > 0 ? this.offsetBaseline : 0;
+			if (await Task.Run(() => this.gpuOffset.Set(restore)))
+			{
+				AeroSettings.Default.GpuOffsetInUse = 0;
+				AeroSettings.Default.GpuOffsetSinceUtc = null;
+				AeroSettings.Save();
+			}
+		}
+		await Task.Run(() => this.gpuLimiter.Dispose());
+		AeroLog.Write("AeroCtl closed, limits removed");
+
+		this.throttleMonitor.Dispose();
 	}
 
 	public async ValueTask<bool> ResetKeyboard()
@@ -1279,6 +3538,23 @@ public class AeroController : INotifyPropertyChanged
 		public ValueTask<double> GetTemperatureAsync(CancellationToken cancellationToken)
 		{
 			return new ValueTask<double>(Math.Max(this.controller.CpuTemperature, this.controller.GpuTemperature));
+		}
+
+		public ValueTask<FanInputs> GetInputsAsync(CancellationToken cancellationToken)
+		{
+			return new ValueTask<FanInputs>(new FanInputs(
+				this.controller.CpuTemperature,
+				this.controller.GpuTemperature,
+				Interlocked.Read(ref this.controller.temperatureTimestamp),
+				this.controller.gpuThermalThrottling));
+		}
+
+		public async ValueTask SetSpeedOnlyAsync(double speed, CancellationToken cancellationToken)
+		{
+			if (this.controller.Aero.Fans is P7FanController p7)
+				p7.SetFixedSpeedOnly(speed);
+			else
+				await this.SetSpeedAsync(speed, cancellationToken);
 		}
 
 		public async ValueTask SetSpeedAsync(double speed, CancellationToken cancellationToken)

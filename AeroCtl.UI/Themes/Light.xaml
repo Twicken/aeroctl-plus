@@ -1,0 +1,21 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+	<!-- Light palette. Keys must match Dark.xaml. -->
+	<SolidColorBrush x:Key="Theme.Background" Color="#F2F3F5" />
+	<SolidColorBrush x:Key="Theme.Surface" Color="#FFFFFF" />
+	<SolidColorBrush x:Key="Theme.Input" Color="#FFFFFF" />
+	<SolidColorBrush x:Key="Theme.Border" Color="#CDD1D6" />
+	<SolidColorBrush x:Key="Theme.Foreground" Color="#1D1F22" />
+	<SolidColorBrush x:Key="Theme.ForegroundDim" Color="#5C6167" />
+	<SolidColorBrush x:Key="Theme.Disabled" Color="#A3A8AE" />
+	<SolidColorBrush x:Key="Theme.Hover" Color="#E9EEF5" />
+	<SolidColorBrush x:Key="Theme.Pressed" Color="#D7E1EE" />
+	<SolidColorBrush x:Key="Theme.Accent" Color="#2563EB" />
+	<SolidColorBrush x:Key="Theme.AccentForeground" Color="#FFFFFF" />
+	<SolidColorBrush x:Key="Theme.Selection" Color="#CFE0FA" />
+	<SolidColorBrush x:Key="Theme.Good" Color="#1E8E3E" />
+	<SolidColorBrush x:Key="Theme.Warn" Color="#C62828" />
+	<SolidColorBrush x:Key="Theme.Badge" Color="#D9690B" />
+	<SolidColorBrush x:Key="Theme.Link" Color="#1D4ED8" />
+	<SolidColorBrush x:Key="Theme.Track" Color="#C4C9CF" />
+</ResourceDictionary>
