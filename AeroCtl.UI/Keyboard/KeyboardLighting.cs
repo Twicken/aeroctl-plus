@@ -156,7 +156,12 @@ public sealed class KeyboardLighting
 
 			if (choice.Id == OffId)
 			{
-				await rgb.SetEffectAsync(new RgbEffect { Type = RgbEffectType.Static, Color = RgbEffectColor.Black, Brightness = brightness });
+				// Every key black. (The firmware's static effect with its "black" colour left the keys lit.)
+				byte[] image = new byte[512];
+				for (int key = 0; key < 128; ++key)
+					image[4 * key] = (byte)key;
+				await rgb.SetImageAsync(imageSlot, image);
+				await rgb.SetEffectAsync(new RgbEffect { Type = RgbEffectType.Custom1, Brightness = brightness });
 			}
 			else if (choice.HardwareType is RgbEffectType type)
 			{

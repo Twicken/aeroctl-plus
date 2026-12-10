@@ -20,7 +20,7 @@ public partial class MainWindow : Window
 	public AeroController Controller { get; }
 
 	// The original AeroCtl version this fork is based on (git tags in this repo are AeroCtl Plus's own releases).
-	public string GitInfo => "AeroCtl Plus 1.1 (based on AeroCtl v0.5.1)";
+	public string GitInfo => $"AeroCtl Plus {App.Version} (based on AeroCtl v0.5.1)";
 
 	public MainWindow(AeroController controller)
 	{

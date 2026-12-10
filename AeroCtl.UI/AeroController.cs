@@ -1948,6 +1948,26 @@ public class AeroController : INotifyPropertyChanged
 				break;
 			}
 
+			case GameModeTransition.Switched:
+			{
+				// Another game took over: its profile (or Default), and a fresh start for its settings.
+				this.gameFanOverride = false;
+				this.gameThermalOverride = false;
+				this.profileForApp(this.gameWatcher.GameName);
+				this.resetAutoThermal();
+				this.balancer.Reset();
+				this.cpuSaver.Reset();
+				if (this.gameFanProfile != this.fanProfile || this.gameFanProfile == FanProfile.Software)
+					this.FanProfileInvalid = true;
+				this.requestThermalTarget();
+				AeroLog.Write($"Game mode now for {this.gameWatcher.GameName} ({this.ProfileName} profile)");
+
+				this.onGameStateChanged();
+				this.GameModeChanged?.Invoke(this,
+					$"Game mode now for {this.gameWatcher.GameName} ({this.ProfileName} profile): fans on {describeProfile(this.gameFanProfile)}.");
+				break;
+			}
+
 			case GameModeTransition.Ended:
 			{
 				FanProfile wasEffective = this.gameFanOverride ? this.fanProfile : this.gameFanProfile;
@@ -2686,6 +2706,13 @@ public class AeroController : INotifyPropertyChanged
 		new(2800, "2.8 GHz"),
 		new(2500, "2.5 GHz"),
 		new(2200, "2.2 GHz"),
+		// Below the base speed: through the power plan's processor state, tuned from the measured speed.
+		new(2000, "2.0 GHz"),
+		new(1800, "1.8 GHz"),
+		new(1600, "1.6 GHz"),
+		new(1400, "1.4 GHz"),
+		new(1200, "1.2 GHz"),
+		new(1000, "1.0 GHz"),
 	];
 
 	public static IReadOnlyList<LimitChoice> GpuLimitChoices { get; } =

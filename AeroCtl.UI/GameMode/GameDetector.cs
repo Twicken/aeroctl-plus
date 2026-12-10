@@ -71,9 +71,16 @@ public sealed class GameDetector
 	/// Runs one detection pass. Blocking (process list and WMI query), call from a background thread.
 	/// </summary>
 	/// <param name="activeGamePid">PID of the game that game mode is currently active for, if any.</param>
+	/// <summary>
+	/// <see cref="GameDetection.Reason"/> for a game on the games list.
+	/// </summary>
+	public const string ListedReason = "on your games list";
+
 	public GameDetection Detect(int? activeGamePid)
 	{
-		// 1. Listed games.
+		// 1. Listed games. With more than one running, the one in front wins, then the one game mode is already on
+		// for (so switching between games switches game mode, and with it the profile, to the game being played).
+		List<(int Id, string Name)> listed = new();
 		foreach (string exe in this.GameExes)
 		{
 			string name = normalizeExeName(exe);
@@ -83,19 +90,29 @@ public sealed class GameDetector
 			Process[] procs = Process.GetProcessesByName(name);
 			try
 			{
-				if (procs.Length > 0)
-				{
-					GpuKind gpu = this.DetectByGpu && readUsage().Processes.TryGetValue(procs[0].Id, out ProcessGpuUse use) && use.Total > 0.0
-						? use.Main
-						: GpuKind.Other;
-					return new GameDetection(true, procs[0].Id, procs[0].ProcessName, "on your games list", gpu);
-				}
+				foreach (Process p in procs)
+					listed.Add((p.Id, p.ProcessName));
 			}
 			finally
 			{
 				foreach (Process p in procs)
 					p.Dispose();
 			}
+		}
+
+		if (listed.Count > 0)
+		{
+			int front = getForegroundProcessId();
+			(int Id, string Name) pick = listed.FirstOrDefault(g => g.Id == front);
+			if (pick.Name == null)
+				pick = listed.FirstOrDefault(g => g.Id == activeGamePid);
+			if (pick.Name == null)
+				pick = listed[0];
+
+			GpuKind gpu = this.DetectByGpu && readUsage().Processes.TryGetValue(pick.Id, out ProcessGpuUse use) && use.Total > 0.0
+				? use.Main
+				: GpuKind.Other;
+			return new GameDetection(true, pick.Id, pick.Name, ListedReason, gpu);
 		}
 
 		if (!this.DetectByGpu)

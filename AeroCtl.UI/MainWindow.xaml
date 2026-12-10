@@ -245,7 +245,7 @@
 											</Grid.RowDefinitions>
 
 											<TextBlock Grid.Row="0" Grid.Column="1" Grid.ColumnSpan="2" Style="{StaticResource DimText}" Margin="2 0 0 0" HorizontalAlignment="Center"
-											           ToolTip="Caps on the CPU's top speed (through Windows' power plan; 2.2 GHz = its base speed, no turbo) and the NVIDIA GPU's clock (through its driver, only while the GPU is awake, so it never keeps it from sleeping). Less heat and noise.">
+											           ToolTip="Caps on the CPU's top speed (through Windows' power plan; 2.2 GHz = its base speed, no turbo; below that it uses the plan's processor state, tuned from the measured speed, so it's within about 0.1 GHz) and the NVIDIA GPU's clock (through its driver, only while the GPU is awake, so it never keeps it from sleeping). Less heat and noise.">
 												Max speed
 											</TextBlock>
 											<TextBlock Grid.Row="0" Grid.Column="3" Grid.ColumnSpan="2" Style="{StaticResource DimText}" Margin="6 0 0 0" HorizontalAlignment="Center"

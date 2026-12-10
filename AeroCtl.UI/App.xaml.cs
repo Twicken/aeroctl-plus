@@ -25,6 +25,11 @@ namespace AeroCtl.UI;
 /// </summary>
 public partial class App
 {
+	/// <summary>
+	/// AeroCtl Plus's version (shown in the window and the events log; the setup has its own copy in AeroCtlPlus.nsi).
+	/// </summary>
+	public const string Version = "1.1.1";
+
 	private const int notificationTimeout = 3000;
 	private const string messengerName = "AeroCtl.Messenger";
 	private static readonly IntPtr hwndMessage = new(-3);
@@ -130,7 +135,7 @@ public partial class App
 				this.showWindow();
 		});
 
-		AeroLog.Write($"AeroCtl started ({this.title} {typeof(App).Assembly.GetName().Version})");
+		AeroLog.Write($"AeroCtl started ({this.title} {Version})");
 
 		// Create aero and controller.
 		this.aero = new Aero();

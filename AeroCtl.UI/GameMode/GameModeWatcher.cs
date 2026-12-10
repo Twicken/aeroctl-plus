@@ -11,6 +11,12 @@ public enum GameModeTransition
 	None,
 	Started,
 	Ended,
+
+	/// <summary>
+	/// Game mode stays on, for another game (e.g. one game closed and another started, or another listed game was
+	/// brought to the front).
+	/// </summary>
+	Switched,
 }
 
 /// <summary>
@@ -98,6 +104,19 @@ public sealed class GameModeWatcher
 
 		if (this.IsActive)
 		{
+			bool activeRunning = this.GamePid is int activeGamePid && GameDetector.IsRunning(activeGamePid);
+
+			// Another game took over: a listed game in front of this one, or any game once this one has closed.
+			if (d.IsGame && d.ProcessId != this.GamePid && (d.Reason == GameDetector.ListedReason || !activeRunning))
+			{
+				this.GameName = d.ProcessName;
+				this.GamePid = d.ProcessId;
+				this.GameGpu = d.Gpu;
+				this.lastSeen = now;
+				this.Status = $"Game mode ON for {this.GameName} ({d.Reason}).";
+				return GameModeTransition.Switched;
+			}
+
 			if (d.IsGame)
 			{
 				this.lastSeen = now;
@@ -108,7 +127,7 @@ public sealed class GameModeWatcher
 			}
 
 			// Game closed: end right away.
-			if (this.GamePid is int pid && !GameDetector.IsRunning(pid))
+			if (!activeRunning)
 				return this.end();
 
 			TimeSpan left = this.EndAfter - (now - this.lastSeen);
@@ -135,7 +154,7 @@ public sealed class GameModeWatcher
 
 		this.candidate = d.ProcessName;
 
-		bool listed = d.Reason == "on your games list";
+		bool listed = d.Reason == GameDetector.ListedReason;
 		if (listed || this.streak >= this.StartAfterChecks)
 		{
 			this.IsActive = true;
