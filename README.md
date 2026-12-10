@@ -4,6 +4,8 @@
 
 Developed and tested on a Gigabyte Aero 15 XC (SKU P75XC, Core i7-10870H, GeForce RTX 3070 Laptop GPU, BIOS FB03), December 2026. The basics should keep working on the other Aero models listed further down, but the new GPU, power and keyboard features have only been tested on the XC.
 
+> **Disclaimer – use at your own risk.** AeroCtl Plus changes your laptop's fan, power, clock and firmware settings. I'm not responsible for any damage to your device, lost data or anything else that happens from using it. It has only been tested on my own Aero 15 XC so far, and your experience may be completely different from mine.
+
 ![AeroCtl Plus in dark mode](docs/screenshot.png)
 
 ## Why
