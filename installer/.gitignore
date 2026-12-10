@@ -1,0 +1,5 @@
+# Build inputs and output (see README: Building). acpimof.dll is Gigabyte's: keep it out of the repository.
+*.exe
+*.dll
+*.ico
+LICENSE.txt

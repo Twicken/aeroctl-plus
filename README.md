@@ -33,6 +33,21 @@ Measured with the fork's own frame counter and log (the "before" figures are fro
 
 In Path of Exile 2 the average is set by how much heat the cooler can move, so the gain there is steadiness rather than a higher average. In Rocket League (limited by one CPU thread and the frame cap) the gain is both: a steady 174 fps, with less heat and power.
 
+## Install
+
+1. Download **`AeroCtlPlus-Setup-1.0.exe`** from [Releases](https://github.com/Twicken/aeroctl-plus/releases).
+2. If Gigabyte Control Center or an older AeroCtl is running, close it.
+3. Run the setup. It isn't code-signed, so Windows SmartScreen may warn about it: choose *More info → Run anyway*.
+4. Restart Windows if the setup asks you to (only needed the first time, when it adds Gigabyte's WMI driver file).
+
+That's all: you don't need Gigabyte Control Center, Intel XTU or the .NET runtime. The setup installs:
+
+* AeroCtl Plus itself, with .NET built in, into `C:\Program Files\AeroCtl Plus`, plus a Start menu shortcut;
+* Gigabyte's ACPI WMI driver file (`acpimof.dll`, from Gigabyte Control Center), only if it isn't set up already;
+* optionally, a scheduled task that starts AeroCtl Plus at sign-in with administrator rights and no prompt. If an older AeroCtl (e.g. from [AeroMinimal](https://github.com/Ghioaga/AeroMinimal), which inspired this setup) also starts at sign-in, that one is turned off so the two don't fight over the fans.
+
+Uninstall it from *Settings → Apps*. Your settings and logs (`%LOCALAPPDATA%\AeroCtl`) and Gigabyte's driver file are left in place.
+
 ## Which laptops it works on
 
 Everything the original AeroCtl does (fans, battery, Fn keys, display, keyboard lighting) uses the original code, so it should work on the same laptops as the original (see *Supported devices* below). The new features need:
@@ -105,10 +120,11 @@ AeroCtl Plus keeps the original's settings folder (`%LOCALAPPDATA%\AeroCtl`) and
 
 * A Gigabyte Aero laptop (see *Supported devices*; this fork was developed on the Aero 15 XC).
 * Windows 10 or 11, 64-bit.
-* The [.NET 8.0 Desktop Runtime (x64)](https://dotnet.microsoft.com/en-us/download/dotnet/8.0).
-* Gigabyte's ACPI WMI provider – see *Installation* below. Installing Gigabyte Control Center and disabling its autostart is the easiest way. Don't run Control Center at the same time: both control the fans.
 * The NVIDIA driver, for the GPU features.
-* Administrator rights (AeroCtl asks for them when it starts).
+* Administrator rights (AeroCtl Plus asks for them when it starts, unless it was started by the setup's sign-in task).
+* Don't run Gigabyte Control Center at the same time: both control the fans.
+
+The setup takes care of the rest. Without it (e.g. running a build of your own) you also need the [.NET 8.0 Desktop Runtime (x64)](https://dotnet.microsoft.com/en-us/download/dotnet/8.0) and Gigabyte's ACPI WMI provider (see the original *Installation* instructions further down).
 
 ## Building
 
@@ -118,7 +134,19 @@ Install the .NET 8 SDK, then from the repository folder:
 dotnet publish AeroCtl.UI -c Release -o out
 ```
 
-This produces `out\AeroCtl.UI.exe`.
+This produces `out\AeroCtl.UI.exe` (needs the .NET 8 Desktop Runtime to run).
+
+To build the setup, publish a self-contained version, then compile `installer\AeroCtlPlus.nsi` with [NSIS](https://nsis.sourceforge.io/) 3:
+
+```
+dotnet publish AeroCtl.UI -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o out-sc
+copy out-sc\AeroCtl.UI.exe installer\AeroCtlPlus.exe
+copy LICENSE installer\LICENSE.txt
+copy AeroCtl.UI\Main.ico installer\AeroCtlPlus.ico
+makensis installer\AeroCtlPlus.nsi
+```
+
+`installer\acpimof.dll` isn't in the repository (it's Gigabyte's): copy it from a Gigabyte Control Center or SmartManager setup, or from `C:\Windows\System32` on a laptop where Control Center was installed.
 
 ---
 
