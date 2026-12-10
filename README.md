@@ -4,11 +4,21 @@
 
 Developed and tested on a Gigabyte Aero 15 XC (SKU P75XC, Core i7-10870H, GeForce RTX 3070 Laptop GPU, BIOS FB03), December 2026. The basics should keep working on the other Aero models listed further down, but the new GPU, power and keyboard features have only been tested on the XC.
 
+![AeroCtl Plus in dark mode](docs/screenshot.png)
+
 ## Why
 
-The Aero 15 XC is thin, and its CPU and GPU share one set of heat pipes and fans. In games the GPU kept running into NVIDIA's own 87 °C limit, where the driver drops its clock to about 450 MHz in an instant: big, sudden frame drops. Gigabyte Control Center's answer is the "aggressive thermal target", which simply holds the CPU at about 14 W all the time. That helps GPU-heavy games, but it chokes games that need CPU speed, and Control Center itself is heavy and needs Intel XTU running in the background.
+**I couldn't play games on my Aero 15 XC without it throttling, and I had no way of seeing what was actually happening.** The XC is thin, and its CPU and GPU share one set of heat pipes and fans. In games the GPU kept running into NVIDIA's own 87 °C limit, where the driver drops its clock to about 450 MHz in an instant: big, sudden frame drops. Gigabyte's answer is the "aggressive thermal target", which simply holds the CPU at about 14 W all the time. That helps GPU-heavy games, but it chokes games that need CPU speed.
 
-The original AeroCtl had already replaced Control Center's basics (fans, battery, Fn keys, keyboard lighting). This fork adds the part that actually decides how a game runs on this laptop: deciding, second by second, whether the CPU or the GPU gets the shared cooling, keeping the GPU just below NVIDIA's limit instead of letting it slam into it, and measuring the result.
+**Gigabyte's official Control Center for the XC doesn't work on Windows 11**, so I was left without a working control panel at all. The original AeroCtl had already replaced Control Center's basics (fans, battery, Fn keys), so I built on that and added what I needed:
+
+* the part that actually decides how a game runs on this laptop: choosing, second by second, whether the CPU or the GPU gets the shared cooling, and keeping the GPU just below NVIDIA's limit instead of letting it slam into it;
+* monitoring, so I can see what's going on: temperatures, clocks, throttling, power and the frame rate, live and in a log;
+* a dark mode;
+* a fix for the tray icon not showing up after Windows starts;
+* the keyboard lighting effects back, plus a few new ones.
+
+**It's also about not creating e-waste.** New laptops are expensive right now, and a 2020 laptop with an RTX 3070 is still very capable once its cooling is managed properly. If AeroCtl Plus helps you keep your Aero going a few more years instead of replacing it, it has done its job.
 
 ## What difference it made
 
@@ -77,6 +87,7 @@ AeroCtl Plus keeps the original's settings folder (`%LOCALAPPDATA%\AeroCtl`) and
 ### Interface
 
 * Dark mode (default) and light mode, two-column layout that fits a 1080p screen, section icons, new app icon, single instance, tray menu.
+* The tray icon now reliably appears when AeroCtl Plus starts with Windows (it could go missing before, when it started before the taskbar was ready).
 * Gigabyte's factory settings are marked with a "G" badge.
 * The thermal target choice is remembered and put back after fan profile changes, sleep and startup.
 * **Keyboard lighting**: the keyboard's built-in effects plus custom ones (solid colour, gradient, rainbow, colour by temperature) and a WASD highlight.
