@@ -19,7 +19,7 @@ public partial class MainWindow : Window
 {
 	public AeroController Controller { get; }
 
-	public string GitInfo => $"AeroCtl v{ThisAssembly.Git.BaseTag} (custom build)";
+	public string GitInfo => $"AeroCtl Plus 1.0 (based on AeroCtl v{ThisAssembly.Git.BaseTag})";
 
 	public MainWindow(AeroController controller)
 	{
