@@ -6,7 +6,7 @@ Developed and tested on a Gigabyte Aero 15 XC (SKU P75XC, Core i7-10870H, GeForc
 
 > **Disclaimer – use at your own risk.** AeroCtl Plus changes your laptop's fan, power, clock and firmware settings. I'm not responsible for any damage to your device, lost data or anything else that happens from using it. It has only been tested on my own Aero 15 XC so far, and your experience may be completely different from mine.
 
-![AeroCtl Plus in dark mode](docs/screenshot.png)
+![AeroCtl Plus 1.1 in dark mode, with a profile per game as tabs](docs/screenshot.png)
 
 ## Why
 
@@ -16,6 +16,7 @@ Developed and tested on a Gigabyte Aero 15 XC (SKU P75XC, Core i7-10870H, GeForc
 
 * the part that actually decides how a game runs on this laptop: choosing, second by second, whether the CPU or the GPU gets the shared cooling, and keeping the GPU just below NVIDIA's limit instead of letting it slam into it;
 * monitoring, so I can see what's going on: temperatures, clocks, throttling, power and the frame rate, live and in a log;
+* profiles, because one setup doesn't suit every game: a tab per profile, switched automatically when a game starts;
 * a dark mode;
 * a fix for the tray icon not showing up after Windows starts;
 * the keyboard lighting effects back, plus a few new ones.
@@ -35,7 +36,7 @@ In Path of Exile 2 the average is set by how much heat the cooler can move, so t
 
 ## Install
 
-1. Download **`AeroCtlPlus-Setup-1.0.exe`** from [Releases](https://github.com/Twicken/aeroctl-plus/releases).
+1. Download the latest **`AeroCtlPlus-Setup-….exe`** from [Releases](https://github.com/Twicken/aeroctl-plus/releases).
 2. If Gigabyte Control Center or an older AeroCtl is running, close it.
 3. Run the setup. It isn't code-signed, so Windows SmartScreen may warn about it: choose *More info → Run anyway*.
 4. Restart Windows if the setup asks you to (only needed the first time, when it adds Gigabyte's WMI driver file).
@@ -46,14 +47,14 @@ That's all: you don't need Gigabyte Control Center, Intel XTU or the .NET runtim
 * Gigabyte's ACPI WMI driver file (`acpimof.dll`, from Gigabyte Control Center), only if it isn't set up already;
 * optionally, a scheduled task that starts AeroCtl Plus at sign-in with administrator rights and no prompt. If an older AeroCtl (e.g. from [AeroMinimal](https://github.com/Ghioaga/AeroMinimal), which inspired this setup) also starts at sign-in, that one is turned off so the two don't fight over the fans.
 
-Uninstall it from *Settings → Apps*. Your settings and logs (`%LOCALAPPDATA%\AeroCtl`) and Gigabyte's driver file are left in place.
+To update, run the newer setup: it replaces the old version and keeps your settings and profiles. Uninstall it from *Settings → Apps*. Your settings and logs (`%LOCALAPPDATA%\AeroCtl`) and Gigabyte's driver file are left in place.
 
 ## Which laptops it works on
 
 Everything the original AeroCtl does (fans, battery, Fn keys, display, keyboard lighting) uses the original code, so it should work on the same laptops as the original (see *Supported devices* below). The new features need:
 
-* **Nothing special** – auto game mode, the frame rate counter, the power readout, CPU speed limits and CPU power saving use plain Windows features.
-* **An NVIDIA GPU and a recent NVIDIA driver** – the GPU temperature target, the GPU side of auto balance, and the GPU undervolt.
+* **Nothing special** – profiles, auto game mode, the frame rate counter, the power readout, CPU speed and temperature limits and CPU power saving use plain Windows features.
+* **An NVIDIA GPU and a recent NVIDIA driver** – the GPU speed and temperature limits, the GPU side of auto balance, and the GPU undervolt.
 * **Gigabyte's thermal target setting** (the 2019 Aero/Aorus P7x models and newer) – automatic thermal target. Without it the option is hidden.
 
 Some starting values were tuned on the XC's RTX 3070 Laptop GPU (e.g. a normal top speed of 1740 MHz, which AeroCtl Plus learns for other GPUs while the undervolt is off). It has only been tested on the Aero 15 XC so far, so reports from other models are welcome.
@@ -68,9 +69,11 @@ AeroCtl Plus keeps the original's settings folder (`%LOCALAPPDATA%\AeroCtl`) and
 | Lightweight, no Intel XTU, no background services | ✗ | ✓ | ✓ |
 | Fan curves | firmware curve | software fan controller | ✓ separate gaming and desktop curves, quiet fan-stop preset, fewer firmware calls |
 | Keyboard lighting | ✓ | in code only | ✓ built-in and custom effects |
+| Profiles with their own copy of every setting | ✗ | ✗ | ✓ a tab each, switched automatically per game or app |
 | Switches settings automatically when a game starts | ✗ | ✗ | ✓ auto game mode |
 | Shares the cooling between CPU and GPU while gaming | ✗ | ✗ | ✓ auto balance |
 | Keeps the GPU below NVIDIA's 87 °C limit | ✗ | ✗ | ✓ eases its clock gradually |
+| Max temperature for the CPU and GPU (normally and while gaming) | ✗ | ✗ | ✓ |
 | Aggressive thermal target | manual | manual | ✓ automatic, only when the GPU is the bottleneck |
 | GPU undervolt | ✗ | ✗ | ✓ with a crash watchdog that steps it down |
 | CPU idles down outside games on Gigabyte's power plan | ✗ | ✗ | ✓ |
@@ -78,20 +81,27 @@ AeroCtl Plus keeps the original's settings folder (`%LOCALAPPDATA%\AeroCtl`) and
 
 ## What AeroCtl Plus adds
 
+### Profiles
+
+* **A tab per profile** at the top of the window. Each profile has its own copy of every setting: performance limits, game mode, fans, keyboard lighting, display and battery (only Status and System are shared). Click a tab and its settings are used straight away.
+* **Switched automatically per game or app** – give a profile a list of games and apps ("Use it for"). When one of them starts, AeroCtl switches to that profile and turns game mode on. A game that isn't in any profile uses the Default profile, and when the game closes AeroCtl goes back to Default (or, if you untick that, to the tab you last picked). An app can only be in one profile.
+* **New profiles** start as a copy of the settings in use: pick a running game or app (the profile is named after it and used for it), or a blank profile to pick by hand. The Default profile can't be renamed or deleted.
+
 ### Gaming without thermal throttling
 
 * **Auto game mode** – detects games (from GPU use, your own list of games, or full-screen apps) and switches the fan profile and Gigabyte's "aggressive thermal target" while they run, then puts everything back.
 * **Auto balance** – while gaming, shares the cooling between CPU and GPU:
   * runs the CPU only as fast as the game needs (less heat in the shared heat pipes, more power for the GPU) and speeds it up again when the GPU starts waiting for it;
-  * eases the GPU's clock to hold a target temperature (83 °C works well on the XC) instead of letting it run into NVIDIA's 87 °C limit;
+  * eases the GPU's clock to stay under its max temperature (83 °C works well on the XC) instead of letting it run into NVIDIA's 87 °C limit;
   * when the GPU has spare capacity (the CPU or a frame cap sets the frame rate, e.g. Rocket League at 174 fps), slowing the GPU saves no power, so it keeps the GPU's clock up and trims the CPU instead, since the GPU's heat then mostly comes from the CPU through the shared heat pipes;
   * turns the aggressive thermal target on as a last resort, only while the GPU is the bottleneck and the fans are already at full;
-  * a slider decides whether the CPU or the GPU gets the cooling first.
+  * a five-step slider decides who gets the cooling (hover over a notch to see what it does): **CPU first** never slows the CPU for the GPU (for CPU-heavy games with uncapped frame rates, e.g. CS2), then mostly CPU, even, mostly GPU, and **GPU first**, where the CPU gives way fastest (for GPU-heavy and frame-capped games, e.g. Path of Exile 2 and Rocket League).
 * **CPU saver** (optional, off by default) – in games where heat holds the GPU back and the GPU is the bottleneck, slows the CPU further (down to 1.6 GHz) as long as no CPU core is near busy, so its heat goes to the GPU; it does nothing elsewhere. Limits below the CPU's base speed use the power plan's processor state, tuned from the measured speed, since the frequency setting can't go that low.
 * **GPU undervolt while gaming** – applies an NVIDIA clock offset with the GPU held at or below its normal top speed, so it runs the same clocks at a lower voltage (less heat, which auto balance turns into more speed). It watches the Windows logs for display driver resets, NVIDIA driver errors, blue screens, unexpected shutdowns and game crashes, and steps itself down automatically. +200 MHz is stable on my XC.
-* **CPU and GPU speed limits** (normally / while gaming) and a **GPU temperature target**.
+* **CPU and GPU limits**, normally and while gaming: a max speed and a max temperature for each. AeroCtl eases the speed a little at a time to stay under the temperature; *No limit* leaves it to Intel's (100 °C) and NVIDIA's (87 °C) own limits.
 * **CPU power saving outside games** – Gigabyte's power plan keeps the CPU at full speed even when it's idle (about 20 W on the XC). AeroCtl lets it slow down when it isn't busy and puts the full-speed settings back while a game runs (only Windows power plan settings are changed, and they're restored on exit).
 * **Smarter software fan** – separate curves for gaming and for the rest of the time (with a quiet preset that keeps the fans off until about 55 °C), smoothing, look-ahead, full speed just before throttling, and a keepalive so the firmware can't quietly take the fans back. Fan speed changes are only sent to the firmware when they matter, to avoid stutters in games.
+* **Simpler fan settings** – one drop-down each for normally, while gaming and the Fn fan key; each choice shows its own settings (speed, adjustment or curve) right under it.
 
 ### Monitoring
 
@@ -103,16 +113,18 @@ AeroCtl Plus keeps the original's settings folder (`%LOCALAPPDATA%\AeroCtl`) and
 
 ### Interface
 
-* Dark mode (default) and light mode, two-column layout that fits a 1080p screen, section icons, new app icon, single instance, tray menu.
+* Dark mode (default) and light mode, profile tabs with the selected profile's settings on the page under its tab, a two-column layout, section icons, new app icon, single instance, tray menu.
 * The tray icon now reliably appears when AeroCtl Plus starts with Windows (it could go missing before, when it started before the taskbar was ready).
 * Gigabyte's factory settings are marked with a "G" badge.
 * The thermal target choice is remembered and put back after fan profile changes, sleep and startup.
+* The display's refresh rate settings only ever change the laptop's own screen. In the original they changed the main display, which can be an external monitor (and could leave it showing a scrambled picture).
 * **Keyboard lighting**: the keyboard's built-in effects plus custom ones (solid colour, gradient, rainbow, colour by temperature) and a WASD highlight.
 
 ## Settings that work well on the Aero 15 XC
 
-* Auto game mode on, fans while gaming: *Custom (software)* with the anti-throttle preset; desktop fans: the quiet preset.
-* Auto balance on, more cooling for: GPU, keep the GPU at or below 83 °C, keep the CPU at or below 80 °C, thermal target as a last resort: on.
+* Fans: normally *Custom (software)* with the quiet preset; while gaming *Custom (software)* with the anti-throttle preset.
+* Default profile (most games, including Rocket League and Path of Exile 2): auto game mode and auto balance on, more cooling for **GPU first**, max temperature while gaming CPU 80 °C and GPU 83 °C, aggressive thermal target as a last resort on.
+* CPU-heavy games with uncapped frame rates (e.g. CS2): a profile for the game with the slider on **CPU first**.
 * GPU undervolt: start at +100 MHz and go up 25 at a time once it has been stable for a few hours of gaming (+200 MHz on mine).
 * In GPU-heavy games, upscaling (DLSS or FSR) or a lower render scale is the biggest single frame-rate gain, because heat caps how much work the GPU can do each second.
 

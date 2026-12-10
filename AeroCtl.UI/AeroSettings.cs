@@ -2,7 +2,10 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
+using System.Linq;
+using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Windows;
 using AeroCtl.UI.SoftwareFan;
 
@@ -50,6 +53,12 @@ public class AeroSettings
 	public int GpuMaxMhzNormal { get; set; }
 	public int GpuMaxMhzGaming { get; set; }
 	public int GpuTempTargetGaming { get; set; }
+
+	/// <summary>
+	/// Outside games: keep the CPU / GPU at or below these temperatures (°C, 0 = no limit).
+	/// </summary>
+	public int CpuTempTargetNormal { get; set; }
+	public int GpuTempTargetNormal { get; set; }
 	public bool AutoBalance { get; set; } = true;
 
 	/// <summary>
@@ -110,6 +119,115 @@ public class AeroSettings
 	/// </summary>
 	public Dictionary<string, uint[]> CpuEfficiencyOriginals { get; set; } = new();
 
+	/// <summary>
+	/// Profiles: each holds its own copy of the settings in <see cref="ProfileKeys"/>. The first one is the default
+	/// profile. The settings above are always those of the profile in use (<see cref="ActiveProfile"/>).
+	/// </summary>
+	public List<SettingsProfile> Profiles { get; set; } = new();
+
+	/// <summary>
+	/// Index of the profile in use.
+	/// </summary>
+	public int ActiveProfile { get; set; }
+
+	/// <summary>
+	/// Index of the profile picked by hand (in use whenever no app has switched to its own).
+	/// </summary>
+	public int BaseProfile { get; set; }
+
+	/// <summary>
+	/// After a game or app closes, switch to the default profile (otherwise back to the one picked by hand).
+	/// </summary>
+	public bool ReturnToDefaultAfterGame { get; set; } = true;
+
+	/// <summary>
+	/// The settings each profile has its own copy of. The rest (theme, tray icon, game detection, ...) are shared.
+	/// </summary>
+	public static readonly string[] ProfileKeys =
+	[
+		// Fans
+		nameof(FanProfile), nameof(FixedFanSpeed), nameof(AutoFanAdjust), nameof(FanProfileAlt),
+		nameof(SoftwareFanConfig), nameof(DesktopFanConfig),
+		// Display and battery
+		nameof(DisplayFrequencyAc), nameof(DisplayFrequencyDc), nameof(AutoStaticControl), nameof(ChargeStop),
+		// Game mode and performance
+		nameof(GameFanProfile), nameof(GameThermalTarget), nameof(ThermalTarget),
+		nameof(CpuMaxMhzNormal), nameof(CpuMaxMhzGaming), nameof(GpuMaxMhzNormal), nameof(GpuMaxMhzGaming),
+		nameof(GpuTempTargetGaming), nameof(CpuTempTarget), nameof(GpuTempTargetNormal), nameof(CpuTempTargetNormal), nameof(AutoBalance), nameof(AutoBalanceThermalTarget),
+		nameof(BalancePriority), nameof(FrameRateCpuSaver), nameof(GpuClockOffset), nameof(CpuPowerSaving),
+		// Keyboard lighting
+		nameof(KeyboardEffect), nameof(KeyboardPresetColor), nameof(KeyboardSpeed), nameof(KeyboardDirection),
+		nameof(KeyboardColor1), nameof(KeyboardColor2), nameof(KeyboardGameKeysColor), nameof(KeyboardHighlightGameKeys),
+	];
+
+	private static readonly PropertyInfo[] profileProperties =
+		ProfileKeys.Select(k => typeof(AeroSettings).GetProperty(k)).ToArray();
+
+	/// <summary>
+	/// A copy of the current per-profile settings.
+	/// </summary>
+	public JsonObject CaptureProfile()
+	{
+		JsonObject o = new();
+		foreach (PropertyInfo p in profileProperties)
+			o[p.Name] = JsonSerializer.SerializeToNode(p.GetValue(this), p.PropertyType);
+		return o;
+	}
+
+	/// <summary>
+	/// Makes a profile's settings the current ones (settings the profile doesn't have stay as they are).
+	/// </summary>
+	public void RestoreProfile(JsonObject o)
+	{
+		if (o == null)
+			return;
+
+		foreach (PropertyInfo p in profileProperties)
+		{
+			if (!o.TryGetPropertyValue(p.Name, out JsonNode node))
+				continue;
+
+			try
+			{
+				p.SetValue(this, node == null ? null : node.Deserialize(p.PropertyType));
+			}
+			catch (Exception)
+			{
+				// Unreadable value: keep the current one.
+			}
+		}
+	}
+
+	/// <summary>
+	/// Sets up the default profile the first time (from the settings so far), and keeps the indexes valid.
+	/// </summary>
+	private void ensureProfiles()
+	{
+		this.Profiles ??= new();
+		this.Profiles.RemoveAll(p => p == null);
+		if (this.Profiles.Count == 0)
+		{
+			this.Profiles.Add(new SettingsProfile
+			{
+				Name = "Default",
+				// The old "My games" list: those apps keep switching game mode on, with the default settings.
+				Apps = GameMode.GameDetector.ParseExeList(this.GameExeList).ToList(),
+				Settings = this.CaptureProfile(),
+			});
+			this.ActiveProfile = 0;
+			this.BaseProfile = 0;
+		}
+
+		this.Profiles[0].Name = "Default";
+		foreach (SettingsProfile p in this.Profiles)
+			p.Apps ??= new();
+
+		if (this.ActiveProfile < 0 || this.ActiveProfile >= this.Profiles.Count)
+			this.ActiveProfile = 0;
+		if (this.BaseProfile < 0 || this.BaseProfile >= this.Profiles.Count)
+			this.BaseProfile = 0;
+	}
+
 	public string Theme { get; set; } = "Dark";
 
 	public string KeyboardEffect { get; set; } = "leave";
@@ -163,6 +281,10 @@ public class AeroSettings
 			str.Append(ex.Message);
 			MessageBox.Show(str.ToString(), "Configuration error", MessageBoxButton.OK, MessageBoxImage.Error);
 		}
+
+		if (Default == null)
+			Default = new();
+		Default.ensureProfiles();
 	}
 
 	/// <summary>
@@ -177,6 +299,10 @@ public class AeroSettings
 			try
 			{
 				// Write to a temporary file first so a crash can't leave a half-written settings file.
+				// The profile in use gets the current settings.
+				if (Default.ActiveProfile >= 0 && Default.ActiveProfile < Default.Profiles.Count)
+					Default.Profiles[Default.ActiveProfile].Settings = Default.CaptureProfile();
+
 				string tmp = configPath + ".tmp";
 				using (Stream stream = new FileStream(tmp, FileMode.Create, FileAccess.Write))
 				{
@@ -194,4 +320,22 @@ public class AeroSettings
 			}
 		}
 	}
+}
+
+/// <summary>
+/// A named set of settings, used when picked by hand or when one of its apps starts.
+/// </summary>
+public class SettingsProfile
+{
+	public string Name { get; set; }
+
+	/// <summary>
+	/// Apps (exe names) that switch to this profile while they run. An app is in at most one profile.
+	/// </summary>
+	public List<string> Apps { get; set; } = new();
+
+	/// <summary>
+	/// The profile's own copy of the settings in <see cref="AeroSettings.ProfileKeys"/>.
+	/// </summary>
+	public JsonObject Settings { get; set; }
 }

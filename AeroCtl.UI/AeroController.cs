@@ -43,6 +43,7 @@ public class AeroController : INotifyPropertyChanged
 	private readonly CpuEfficiency cpuEfficiency;
 	private readonly GpuClockLimiter gpuLimiter = new();
 	private readonly GpuTemperatureGovernor gpuGovernor = new();
+	private readonly CpuTemperatureGovernor cpuGovernor = new();
 	private readonly ThermalBalancer balancer = new();
 
 	// Auto balance's own use of the thermal target (while gaming).
@@ -721,6 +722,7 @@ public class AeroController : INotifyPropertyChanged
 				AeroSettings.Save();
 			}
 
+			this.raiseFanViews();
 			this.onGameStateChanged();
 		}
 	}
@@ -766,7 +768,40 @@ public class AeroController : INotifyPropertyChanged
 				AeroSettings.Default.FanProfileAlt = (int)value;
 				AeroSettings.Save();
 			}
+
+			this.raiseFanViews();
 		}
+	}
+
+	#endregion
+
+	#region Fan settings shown under each choice
+
+	// The Fans section shows the settings of each choice (fixed speed, auto adjustment, hardware or software curve)
+	// right under it. The fixed speed, auto adjustment and hardware curve are shared, so they're shown only once; the
+	// software fan has a curve for gaming and one for the rest of the time.
+	public bool FanNormalFixed => this.fanProfile == FanProfile.Fixed;
+	public bool FanNormalAuto => this.fanProfile == FanProfile.Auto;
+	public bool FanNormalHardware => this.fanProfile == FanProfile.Custom;
+	public bool FanNormalSoftware => this.fanProfile == FanProfile.Software;
+	public bool FanGameFixed => this.gameFanProfile == FanProfile.Fixed && !this.FanNormalFixed;
+	public bool FanGameAuto => this.gameFanProfile == FanProfile.Auto && !this.FanNormalAuto;
+	public bool FanGameHardware => this.gameFanProfile == FanProfile.Custom && !this.FanNormalHardware;
+	public bool FanGameSoftware => this.gameFanProfile == FanProfile.Software;
+	public bool FanAltFixed => this.fanProfileAlt == FanProfile.Fixed && !this.FanNormalFixed && !this.FanGameFixed;
+	public bool FanAltAuto => this.fanProfileAlt == FanProfile.Auto && !this.FanNormalAuto && !this.FanGameAuto;
+	public bool FanAltHardware => this.fanProfileAlt == FanProfile.Custom && !this.FanNormalHardware && !this.FanGameHardware;
+	public bool FanAltSoftware => this.fanProfileAlt == FanProfile.Software && !this.FanNormalSoftware;
+
+	private void raiseFanViews()
+	{
+		foreach (string name in new[]
+		         {
+			         nameof(this.FanNormalFixed), nameof(this.FanNormalAuto), nameof(this.FanNormalHardware), nameof(this.FanNormalSoftware),
+			         nameof(this.FanGameFixed), nameof(this.FanGameAuto), nameof(this.FanGameHardware), nameof(this.FanGameSoftware),
+			         nameof(this.FanAltFixed), nameof(this.FanAltAuto), nameof(this.FanAltHardware), nameof(this.FanAltSoftware),
+		         })
+			this.OnPropertyChanged(name);
 	}
 
 	#endregion
@@ -1050,6 +1085,7 @@ public class AeroController : INotifyPropertyChanged
 			this.gpuThermalTargetSupported = value;
 			this.OnPropertyChanged();
 			this.OnPropertyChanged(nameof(this.GameThermalTargetEditable));
+			this.OnPropertyChanged(nameof(this.AutoThermalTargetEditable));
 		}
 	}
 
@@ -1101,6 +1137,7 @@ public class AeroController : INotifyPropertyChanged
 				AeroSettings.Save();
 			}
 
+			this.raiseFanViews();
 			this.onGameStateChanged();
 		}
 	}
@@ -1146,7 +1183,7 @@ public class AeroController : INotifyPropertyChanged
 	}
 
 	/// <summary>
-	/// Apps that always count as games (exe names).
+	/// Apps (exe names) that switch to the profile in use while they run; they always count as games.
 	/// </summary>
 	public System.Collections.ObjectModel.ObservableCollection<string> GameList { get; } = new();
 
@@ -1164,15 +1201,22 @@ public class AeroController : INotifyPropertyChanged
 
 	private void saveGameLists()
 	{
-		this.gameWatcher.Detector.GameExes = this.GameList.ToArray();
+		AeroSettings s = AeroSettings.Default;
+		if (!this.loading)
+			s.Profiles[s.ActiveProfile].Apps = this.GameList.ToList();
+
+		// Every profile's apps count as games (and switch to their profile).
+		string[] all = s.Profiles.SelectMany(p => p.Apps).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+		this.gameWatcher.Detector.GameExes = all;
 		this.gameWatcher.Detector.NeverExes = this.NotGameList.ToArray();
 		this.OnPropertyChanged(nameof(this.HasNotGames));
+		this.refreshProfileTabs();
 
 		if (this.loading)
 			return;
 
-		AeroSettings.Default.GameExeList = string.Join(", ", this.GameList);
-		AeroSettings.Default.NotGameList = string.Join(", ", this.NotGameList);
+		s.GameExeList = string.Join(", ", all); // For older versions, which read this list.
+		s.NotGameList = string.Join(", ", this.NotGameList);
 		AeroSettings.Save();
 	}
 
@@ -1188,12 +1232,21 @@ public class AeroController : INotifyPropertyChanged
 			return;
 
 		this.removeFrom(this.NotGameList, name);
+
+		// An app belongs to one profile only: take it off any other.
+		AeroSettings s = AeroSettings.Default;
+		for (int i = 0; i < s.Profiles.Count; i++)
+		{
+			if (i != s.ActiveProfile && s.Profiles[i].Apps.RemoveAll(n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase)) > 0)
+				AeroLog.Write($"{name} moved from the {s.Profiles[i].Name} profile");
+		}
+
 		if (!this.GameList.Any(n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase)))
 			this.GameList.Add(name);
 
 		this.saveGameLists();
 		this.gameWatcher.CheckSoon();
-		AeroLog.Write($"Added {name} to the games list");
+		AeroLog.Write($"{name} now uses the {this.ProfileName} profile");
 	}
 
 	public void RemoveGame(string name)
@@ -1208,6 +1261,301 @@ public class AeroController : INotifyPropertyChanged
 		this.saveGameLists();
 	}
 
+	#region Profiles
+
+	/// <summary>
+	/// A tab at the top of the window.
+	/// </summary>
+	public sealed record ProfileTab(int Index, string Name, bool IsActive, bool CanDelete, string ToolTip);
+
+	/// <summary>
+	/// A choice in the "new profile" list: a running app (the profile is then used for it), or a blank profile.
+	/// </summary>
+	public sealed record NewProfileChoice(string Exe, string Label);
+
+	private bool profilesStarted;
+
+	private IReadOnlyList<ProfileTab> profileTabs = Array.Empty<ProfileTab>();
+
+	/// <summary>
+	/// One tab per profile, the default profile first.
+	/// </summary>
+	public IReadOnlyList<ProfileTab> ProfileTabs
+	{
+		get => this.profileTabs;
+		private set
+		{
+			this.profileTabs = value;
+			this.OnPropertyChanged();
+		}
+	}
+
+	/// <summary>
+	/// Name of the profile in use.
+	/// </summary>
+	public string ProfileName => AeroSettings.Default.Profiles[AeroSettings.Default.ActiveProfile].Name;
+
+	/// <summary>
+	/// Whether the profile in use is the default one (which can't be renamed or deleted).
+	/// </summary>
+	public bool ProfileIsDefault => AeroSettings.Default.ActiveProfile == 0;
+
+	/// <summary>
+	/// Whether the profile in use can be renamed (all but the default one).
+	/// </summary>
+	public bool ProfileCanEdit => !this.ProfileIsDefault;
+
+	/// <summary>
+	/// The profile in use's name, for editing (the default profile's can't be changed).
+	/// </summary>
+	public string ProfileNameEdit
+	{
+		get => this.ProfileName;
+		set
+		{
+			AeroSettings s = AeroSettings.Default;
+			string name = value?.Trim();
+			if (s.ActiveProfile == 0 || string.IsNullOrEmpty(name) || name == this.ProfileName)
+			{
+				this.OnPropertyChanged();
+				return;
+			}
+
+			AeroLog.Write($"Profile {this.ProfileName} renamed to {name}");
+			s.Profiles[s.ActiveProfile].Name = name;
+			AeroSettings.Save();
+			this.refreshProfileTabs();
+		}
+	}
+
+	/// <summary>
+	/// What the "used for" list does, for the profile in use.
+	/// </summary>
+	public string ProfileAppsHint => this.ProfileIsDefault
+		? "Games and apps that aren't in another profile use this profile. Apps listed here always switch game mode on."
+		: "While one of these runs, AeroCtl switches to this profile (and game mode on). An app can only be in one profile.";
+
+	private void refreshProfileTabs()
+	{
+		AeroSettings s = AeroSettings.Default;
+		List<ProfileTab> tabs = new();
+		for (int i = 0; i < s.Profiles.Count; i++)
+		{
+			SettingsProfile p = s.Profiles[i];
+			string apps = p.Apps.Count > 0 ? string.Join(", ", p.Apps) : null;
+			string tip = i == 0
+				? "Used when you pick it, and for games that aren't in another profile." + (apps != null ? $" Always treated as games: {apps}." : "")
+				: apps != null ? $"Used when you pick it, and while {apps} runs." : "Used when you pick it.";
+			if (i == s.ActiveProfile && i != this.baseProfileIndex)
+				tip += $" In use now because {this.gameWatcher.GameName ?? "an app"} is running; back to {this.afterGameProfileName} when it closes.";
+			tabs.Add(new ProfileTab(i, p.Name, i == s.ActiveProfile, i != 0, tip));
+		}
+
+		this.ProfileTabs = tabs;
+		this.OnPropertyChanged(nameof(this.ProfileName));
+		this.OnPropertyChanged(nameof(this.ProfileNameEdit));
+		this.OnPropertyChanged(nameof(this.ProfileIsDefault));
+		this.OnPropertyChanged(nameof(this.ProfileCanEdit));
+		this.OnPropertyChanged(nameof(this.ProfileAppsHint));
+	}
+
+	private int baseProfileIndex => Math.Clamp(AeroSettings.Default.BaseProfile, 0, AeroSettings.Default.Profiles.Count - 1);
+
+	/// <summary>
+	/// After loading the settings: tabs, and (first time only) back to the profile picked by hand if AeroCtl last
+	/// closed while an app's own profile was in use.
+	/// </summary>
+	private void refreshProfiles()
+	{
+		this.refreshProfileTabs();
+
+		if (this.profilesStarted)
+			return;
+
+		this.profilesStarted = true;
+		if (AeroSettings.Default.ActiveProfile != this.baseProfileIndex)
+			this.switchProfile(this.baseProfileIndex, "AeroCtl started", true);
+	}
+
+	/// <summary>
+	/// Switches to a profile picked by hand (its tab clicked). It stays in use until another one is picked or a game
+	/// starts (then the game's profile, or Default; afterwards see <see cref="ReturnToDefaultAfterGame"/>).
+	/// </summary>
+	public void SelectProfile(int index)
+	{
+		AeroSettings s = AeroSettings.Default;
+		if (index < 0 || index >= s.Profiles.Count)
+			return;
+
+		s.BaseProfile = index;
+		this.switchProfile(index, "picked by you", true);
+	}
+
+	/// <summary>
+	/// When a game or app starts: use the profile it's in, or the default one.
+	/// </summary>
+	private void profileForApp(string exe)
+	{
+		AeroSettings s = AeroSettings.Default;
+		int index = s.Profiles.FindIndex(p => p.Apps.Any(a => string.Equals(a, exe, StringComparison.OrdinalIgnoreCase)));
+		if (index < 0)
+			index = 0;
+
+		this.switchProfile(index, $"{exe} started", true);
+	}
+
+	/// <summary>
+	/// When the game or app has closed: back to the default profile, or (if the user said so) the one picked by hand.
+	/// </summary>
+	private void profileAfterApp()
+	{
+		if (AeroSettings.Default.ReturnToDefaultAfterGame)
+			AeroSettings.Default.BaseProfile = 0;
+		this.switchProfile(this.baseProfileIndex, "game closed", true);
+	}
+
+	/// <summary>
+	/// Whether to switch to the default profile when a game closes (otherwise back to the profile picked by hand).
+	/// </summary>
+	public bool ReturnToDefaultAfterGame
+	{
+		get => AeroSettings.Default.ReturnToDefaultAfterGame;
+		set
+		{
+			AeroSettings.Default.ReturnToDefaultAfterGame = value;
+			AeroSettings.Save();
+			this.OnPropertyChanged();
+			this.refreshProfileTabs();
+		}
+	}
+
+	private string afterGameProfileName => AeroSettings.Default.ReturnToDefaultAfterGame
+		? "Default"
+		: AeroSettings.Default.Profiles[this.baseProfileIndex].Name;
+
+	/// <summary>
+	/// Makes a profile the one in use: all its settings are loaded and applied.
+	/// </summary>
+	/// <param name="keepCurrent">Save the current settings into the profile in use first (not when it was just deleted).</param>
+	private void switchProfile(int index, string why, bool keepCurrent)
+	{
+		AeroSettings s = AeroSettings.Default;
+		if (index == s.ActiveProfile && keepCurrent)
+		{
+			AeroSettings.Save();
+			this.refreshProfileTabs();
+			return;
+		}
+
+		if (keepCurrent)
+			AeroSettings.Save(); // The current settings go into the profile in use.
+
+		s.ActiveProfile = index;
+		s.RestoreProfile(s.Profiles[index].Settings);
+		AeroSettings.Save();
+
+		// Loads every setting into the window; the fans, limits, keyboard, display and battery follow from there.
+		this.Load();
+
+		this.gpuGovernor.Reset();
+		this.cpuGovernor.Reset();
+		this.cpuSaver.Reset();
+		this.balancer.Reset();
+		this.resetAutoThermal();
+		this.requestThermalTarget();
+		this.keyboard.Invalidate();
+		this.OnPropertyChanged(nameof(this.GameModeSummary));
+
+		AeroLog.Write($"Profile {s.Profiles[index].Name} in use ({why})");
+	}
+
+	/// <summary>
+	/// Running apps for a new profile, with a blank profile first.
+	/// </summary>
+	public async Task<IReadOnlyList<NewProfileChoice>> GetNewProfileChoicesAsync()
+	{
+		List<NewProfileChoice> choices = new() { new NewProfileChoice(null, "Blank profile (add games or apps later)") };
+		foreach (GameDetector.RunningApp app in await this.GetRunningAppsAsync())
+			choices.Add(new NewProfileChoice(app.Name, app.Label));
+		return choices;
+	}
+
+	/// <summary>
+	/// Adds a profile, starting as a copy of the settings in use, and switches to it. With an app, the profile is
+	/// named after it and used whenever it runs.
+	/// </summary>
+	public void AddProfile(string exe)
+	{
+		AeroSettings s = AeroSettings.Default;
+		exe = exe == null ? null : GameDetector.ParseExeList(exe).FirstOrDefault();
+
+		string name = exe;
+		if (name == null)
+		{
+			int n = s.Profiles.Count + 1;
+			while (s.Profiles.Any(p => p.Name == $"Profile {n}"))
+				n++;
+			name = $"Profile {n}";
+		}
+
+		AeroSettings.Save();
+		SettingsProfile profile = new() { Name = name, Settings = s.CaptureProfile() };
+		s.Profiles.Add(profile);
+		AeroLog.Write($"Profile {name} added (a copy of {this.ProfileName})");
+		this.SelectProfile(s.Profiles.Count - 1);
+
+		if (exe != null)
+			this.AddGame(exe);
+	}
+
+	/// <summary>
+	/// Deletes a profile (not the default one). Its apps then use the default profile.
+	/// </summary>
+	public void DeleteProfile(int index)
+	{
+		AeroSettings s = AeroSettings.Default;
+		if (index <= 0 || index >= s.Profiles.Count)
+			return;
+
+		string name = s.Profiles[index].Name;
+		bool wasActive = index == s.ActiveProfile;
+		s.Profiles.RemoveAt(index);
+		AeroLog.Write($"Profile {name} deleted");
+
+		if (s.BaseProfile == index)
+			s.BaseProfile = 0;
+		else if (s.BaseProfile > index)
+			s.BaseProfile--;
+
+		if (wasActive)
+		{
+			// Its settings go with it: switch without saving them anywhere.
+			s.ActiveProfile = -1;
+			int next = 0;
+			if (this.gameWatcher.IsActive && this.gameWatcher.GameName is string game)
+			{
+				next = s.Profiles.FindIndex(p => p.Apps.Any(a => string.Equals(a, game, StringComparison.OrdinalIgnoreCase)));
+				if (next < 0)
+					next = 0;
+			}
+			else
+			{
+				next = this.baseProfileIndex;
+			}
+
+			this.switchProfile(next, "the profile in use was deleted", false);
+		}
+		else
+		{
+			if (s.ActiveProfile > index)
+				s.ActiveProfile--;
+			AeroSettings.Save();
+			this.saveGameLists();
+		}
+	}
+
+	#endregion
+
 	/// <summary>
 	/// The running "game" isn't a game: remember that and turn game mode off.
 	/// </summary>
@@ -1217,6 +1565,8 @@ public class AeroController : INotifyPropertyChanged
 			return;
 
 		this.removeFrom(this.GameList, name);
+		foreach (SettingsProfile p in AeroSettings.Default.Profiles)
+			p.Apps.RemoveAll(n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase));
 		if (!this.NotGameList.Any(n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase)))
 			this.NotGameList.Add(name);
 
@@ -1275,13 +1625,13 @@ public class AeroController : INotifyPropertyChanged
 				thermal = "";
 			else if (this.gpuThermalTarget)
 				thermal = this.autoThermalOn ? ", thermal target on (auto)" : ", aggressive thermal target on";
-			else if (this.autoBalance && this.autoBalanceThermalTarget && !this.gameThermalOverride)
+			else if (this.autoBalance && this.autoBalanceThermalTarget && this.BalanceAllowsCpuSlowing && !this.gameThermalOverride)
 				thermal = $", thermal target off (last resort: comes on if the GPU is the bottleneck, at {this.balancerGpuTarget - 2} °C with the fans at full)";
 			else
 				thermal = "";
 
 			string undervolt = this.offsetActive ? $", GPU undervolt +{this.offsetApplied} MHz" : "";
-			return $"🎮 Game mode for {this.gameWatcher.GameName}: fans on {fans}{thermal}{undervolt}.";
+			return $"🎮 Game mode for {this.gameWatcher.GameName} ({this.ProfileName} profile): fans on {fans}{thermal}{undervolt}.";
 		}
 	}
 
@@ -1389,7 +1739,16 @@ public class AeroController : INotifyPropertyChanged
 	/// <summary>
 	/// GPU temperature auto balance aims for.
 	/// </summary>
-	private int balancerGpuTarget => this.gpuTempTargetGaming > 0 ? this.gpuTempTargetGaming : 80;
+	private int balancerGpuTarget => this.gpuTempTargetGaming > 0 ? this.gpuTempTargetGaming : nvidiaGpuLimit;
+
+	/// <summary>
+	/// CPU temperature auto balance aims for ("No limit" = Intel's own limit).
+	/// </summary>
+	private int balancerCpuTarget => this.cpuTempTarget > 0 ? this.cpuTempTarget : intelCpuLimit;
+
+	// Where the chips slow themselves down: NVIDIA's limit on the Aero 15 XC's RTX 3070, Intel's TjMax.
+	private const int nvidiaGpuLimit = 87;
+	private const int intelCpuLimit = 100;
 
 	private void resetAutoThermal()
 	{
@@ -1423,7 +1782,8 @@ public class AeroController : INotifyPropertyChanged
 			? use
 			: this.autoThermalGpuUse + (1.0 - Math.Exp(-dt / 15.0)) * (use - this.autoThermalGpuUse);
 
-		if (!this.autoBalanceThermalTarget || !this.GpuThermalTargetSupported || this.gameThermalOverride || this.thermalTargetChoice == true)
+		if (!this.autoBalanceThermalTarget || !this.GpuThermalTargetSupported || this.gameThermalOverride || this.thermalTargetChoice == true
+		    || !this.BalanceAllowsCpuSlowing)
 			return;
 
 		double avgUse = this.autoThermalGpuUse;
@@ -1564,6 +1924,7 @@ public class AeroController : INotifyPropertyChanged
 			{
 				this.gameFanOverride = false;
 				this.gameThermalOverride = false;
+				this.profileForApp(this.gameWatcher.GameName);
 				this.resetAutoThermal();
 
 				// Also when both use the software fan: it switches from the desktop curve to the gaming one.
@@ -1579,11 +1940,11 @@ public class AeroController : INotifyPropertyChanged
 					: this.autoBalance && this.autoBalanceThermalTarget ? ", thermal target as soon as the GPU gets hot."
 					: this.gameThermalTarget ? ", aggressive thermal target on."
 					: ".";
-				AeroLog.Write($"Game mode on for {this.gameWatcher.GameName}");
+				AeroLog.Write($"Game mode on for {this.gameWatcher.GameName} ({this.ProfileName} profile)");
 
 				this.onGameStateChanged();
 				this.GameModeChanged?.Invoke(this,
-					$"Game mode on for {this.gameWatcher.GameName}: fans on {describeProfile(this.gameFanProfile)}{thermalNote}");
+					$"Game mode on for {this.gameWatcher.GameName} ({this.ProfileName} profile): fans on {describeProfile(this.gameFanProfile)}{thermalNote}");
 				break;
 			}
 
@@ -1600,6 +1961,7 @@ public class AeroController : INotifyPropertyChanged
 				// Back to the user's remembered choice (after the user's fan profile has been re-applied).
 				this.requestThermalTarget();
 				AeroLog.Write("Game mode off");
+				this.profileAfterApp();
 
 				this.onGameStateChanged();
 				this.GameModeChanged?.Invoke(this, $"Game mode off: fans back to {describeProfile(this.fanProfile)}.");
@@ -2258,14 +2620,28 @@ public class AeroController : INotifyPropertyChanged
 	{
 		AeroSettings s = AeroSettings.Default;
 		int step = problem.Serious ? 50 : 25;
-		int next = Math.Min(this.gpuOffsetMhz, Math.Max(0, (bad - step) / 25 * 25));
+		int next = Math.Max(0, (bad - step) / 25 * 25);
 
 		s.GpuOffsetLastBad = bad;
 		s.GpuOffsetLastProblem = $"{problem.Description} at +{bad} MHz ({DateTime.Now:d MMM HH:mm})";
 		this.offsetEventsSince = DateTime.UtcNow;
 		AeroLog.Write($"GPU undervolt: {problem.Description} at +{bad} MHz, lowering it to +{next} MHz");
 
-		this.GpuClockOffsetMhz = next;
+		// It's the GPU that couldn't take that offset, whichever profile was in use: lower it in every profile using it.
+		foreach (SettingsProfile p in s.Profiles)
+		{
+			if (p.Settings != null && p.Settings.TryGetPropertyValue(nameof(AeroSettings.GpuClockOffset), out var node)
+			    && node is not null && node.GetValue<int>() >= bad)
+				p.Settings[nameof(AeroSettings.GpuClockOffset)] = next;
+		}
+
+		if (this.gpuOffsetMhz >= bad)
+		{
+			this.gpuOffsetMhz = next;
+			s.GpuClockOffset = next;
+			this.OnPropertyChanged(nameof(this.GpuClockOffsetMhz));
+		}
+
 		s.GpuOffsetStableMinutes = 0;
 		AeroSettings.Save();
 
@@ -2309,7 +2685,7 @@ public class AeroController : INotifyPropertyChanged
 		new(3000, "3.0 GHz"),
 		new(2800, "2.8 GHz"),
 		new(2500, "2.5 GHz"),
-		new(2200, "2.2 GHz (no turbo)"),
+		new(2200, "2.2 GHz"),
 	];
 
 	public static IReadOnlyList<LimitChoice> GpuLimitChoices { get; } =
@@ -2385,11 +2761,20 @@ public class AeroController : INotifyPropertyChanged
 
 	public static IReadOnlyList<LimitChoice> GpuTempTargetChoices { get; } =
 	[
-		new(0, "Off (NVIDIA's 87 °C limit; 80 °C with auto balance)"),
+		new(0, "No limit"),
+		new(85, "85 °C"),
+		new(84, "84 °C"),
 		new(83, "83 °C"),
+		new(82, "82 °C"),
+		new(81, "81 °C"),
 		new(80, "80 °C"),
+		new(79, "79 °C"),
 		new(78, "78 °C"),
+		new(77, "77 °C"),
+		new(76, "76 °C"),
 		new(75, "75 °C"),
+		new(73, "73 °C"),
+		new(70, "70 °C"),
 	];
 
 	private int gpuTempTargetGaming;
@@ -2405,6 +2790,38 @@ public class AeroController : INotifyPropertyChanged
 			this.setLimit(ref this.gpuTempTargetGaming, value, s => s.GpuTempTargetGaming = value);
 			if (value <= 0)
 				this.gpuGovernor.Reset();
+		}
+	}
+
+	private int gpuTempTargetNormal;
+
+	/// <summary>
+	/// Outside games, keep the GPU at or below this temperature by adjusting its clock (0 = no limit).
+	/// </summary>
+	public int GpuTempTargetNormal
+	{
+		get => this.gpuTempTargetNormal;
+		set
+		{
+			this.setLimit(ref this.gpuTempTargetNormal, value, s => s.GpuTempTargetNormal = value);
+			if (value <= 0)
+				this.gpuGovernor.Reset();
+		}
+	}
+
+	private int cpuTempTargetNormal;
+
+	/// <summary>
+	/// Outside games, keep the CPU at or below this temperature by adjusting its speed (0 = no limit).
+	/// </summary>
+	public int CpuTempTargetNormal
+	{
+		get => this.cpuTempTargetNormal;
+		set
+		{
+			this.setLimit(ref this.cpuTempTargetNormal, value, s => s.CpuTempTargetNormal = value);
+			if (value <= 0)
+				this.cpuGovernor.Reset();
 		}
 	}
 
@@ -2519,31 +2936,127 @@ public class AeroController : INotifyPropertyChanged
 	private int balancePriority = 75;
 
 	/// <summary>
-	/// 0 = give the cooling to the CPU, 100 = give it to the GPU.
+	/// 0 = give the cooling to the CPU, 100 = give it to the GPU, in 5 steps (see <see cref="BalanceSteps"/>).
 	/// </summary>
 	public int BalancePriority
 	{
 		get => this.balancePriority;
-		set => this.setLimit(ref this.balancePriority, Math.Clamp(value, 0, 100), s => s.BalancePriority = Math.Clamp(value, 0, 100));
+		set
+		{
+			int step = Math.Clamp((int)Math.Round(value / 25.0), 0, 4) * 25;
+			bool wasCpuFirst = this.balancePriority <= 0;
+			this.setLimit(ref this.balancePriority, step, s => s.BalancePriority = step);
+			this.OnPropertyChanged(nameof(this.BalanceStepText));
+			this.OnPropertyChanged(nameof(this.BalanceAllowsCpuSlowing));
+			this.OnPropertyChanged(nameof(this.AutoThermalTargetEditable));
+
+			// "CPU first" never slows the CPU for the GPU: no thermal target (CPU at ~14 W) either.
+			if (!this.loading && (step <= 0) != wasCpuFirst)
+			{
+				this.resetAutoThermal();
+				this.cpuSaver.Reset();
+				if (this.gameWatcher.IsActive)
+					this.requestThermalTarget();
+			}
+		}
 	}
+
+	/// <summary>
+	/// A position of the "More cooling for" slider.
+	/// </summary>
+	public sealed record BalanceStep(int Value, string Name, string Summary, string Description);
+
+	public static IReadOnlyList<BalanceStep> BalanceSteps { get; } =
+	[
+		new(0, "CPU first", "the CPU is never slowed to help the GPU",
+			"The CPU runs as fast as its own temperature limit allows and is never slowed to help the GPU, not even when the GPU has spare capacity. "
+			+ "The GPU lowers its own clock to stay under its limit. The thermal target (last resort) and the CPU saver stay off. "
+			+ "For CPU-heavy games with uncapped frame rates (e.g. CS2)."),
+		new(25, "Mostly CPU", "the GPU slows itself when it's hot",
+			"The CPU isn't slowed when the GPU gets hot; the GPU lowers its own clock instead. "
+			+ "When the GPU has spare capacity (e.g. a frame cap), the CPU is still trimmed a little to cool the shared heat pipes, "
+			+ "and if the CPU goes over its limit, the GPU slows a little too to help."),
+		new(50, "Even", "both give way when the GPU nears its limit",
+			"When the GPU nears its limit, both give way together: the CPU slows 100 MHz at a time and the GPU lowers its clock as soon as it's over its limit."),
+		new(75, "Mostly GPU", "the CPU slows first, 100 MHz at a time",
+			"When the GPU nears its limit, the CPU slows first (100 MHz at a time, down to 2.2 GHz), so its share of the cooling goes to the GPU. "
+			+ "The GPU's clock is only lowered once the CPU is at 2.2 GHz or the GPU is well over its limit."),
+		new(100, "GPU first", "the CPU slows first, 300 MHz at a time",
+			"Like 'Mostly GPU', but the CPU gives way faster (300 MHz at a time). "
+			+ "Best for GPU-heavy games (e.g. Path of Exile 2) and frame-capped ones (e.g. Rocket League)."),
+	];
+
+	/// <summary>
+	/// The slider's step for a value.
+	/// </summary>
+	public static BalanceStep BalanceStepFor(int value) => BalanceSteps[Math.Clamp((int)Math.Round(value / 25.0), 0, 4)];
+
+	/// <summary>
+	/// The current slider step, shown under the slider.
+	/// </summary>
+	public string BalanceStepText
+	{
+		get
+		{
+			BalanceStep s = BalanceStepFor(this.balancePriority);
+			return $"{s.Name}: {s.Summary}.";
+		}
+	}
+
+	/// <summary>
+	/// Whether auto balance may slow the CPU for the GPU (thermal target, CPU saver): not with "CPU first".
+	/// </summary>
+	public bool BalanceAllowsCpuSlowing => this.balancePriority > 0;
+
+	/// <summary>
+	/// Whether the "thermal target as a last resort" box can be used.
+	/// </summary>
+	public bool AutoThermalTargetEditable => this.gpuThermalTargetSupported && this.BalanceAllowsCpuSlowing;
+
+	/// <summary>
+	/// Fan profiles for the drop-downs, the software fan (recommended) first.
+	/// </summary>
+	public static IReadOnlyList<EnumerationExtension.EnumerationMember> FanProfileChoices { get; } =
+	[
+		new(FanProfile.Software, "Custom (software) – recommended"),
+		new(FanProfile.Quiet, "Quiet"),
+		new(FanProfile.Normal, "Normal"),
+		new(FanProfile.Gaming, "Gaming"),
+		new(FanProfile.Fixed, "Fixed speed"),
+		new(FanProfile.Auto, "Auto"),
+		new(FanProfile.Custom, "Custom (hardware)"),
+	];
 
 	public static IReadOnlyList<LimitChoice> CpuTempTargetChoices { get; } =
 	[
+		new(0, "No limit"),
 		new(95, "95 °C"),
+		new(92, "92 °C"),
 		new(90, "90 °C"),
+		new(88, "88 °C"),
 		new(85, "85 °C"),
+		new(82, "82 °C"),
 		new(80, "80 °C"),
+		new(78, "78 °C"),
+		new(75, "75 °C"),
+		new(72, "72 °C"),
+		new(70, "70 °C"),
 	];
 
 	private int cpuTempTarget = 85;
 
 	/// <summary>
-	/// Auto balance keeps the CPU at or below this temperature (°C).
+	/// While gaming, keep the CPU at or below this temperature (°C, 0 = no limit of AeroCtl's own).
 	/// </summary>
 	public int CpuTempTarget
 	{
 		get => this.cpuTempTarget;
-		set => this.setLimit(ref this.cpuTempTarget, value, s => s.CpuTempTarget = value);
+		set
+		{
+			this.setLimit(ref this.cpuTempTarget, value, s => s.CpuTempTarget = value);
+			if (value <= 0)
+				this.cpuGovernor.Reset();
+		}
 	}
 
 	private string limitStatus = "";
@@ -2581,7 +3094,7 @@ public class AeroController : INotifyPropertyChanged
 		bool balancing = gaming && this.autoBalance;
 		int cpuLimit = gaming ? this.cpuMaxMhzGaming : this.cpuMaxMhzNormal;
 		bool gpuAwake = this.GpuTemperature > 0.0;
-		int target = gaming ? this.gpuTempTargetGaming : 0;
+		int target = gaming ? this.gpuTempTargetGaming : this.gpuTempTargetNormal;
 		int governorCap = 0;
 		int fixedCap = gpuLimit;
 
@@ -2593,16 +3106,17 @@ public class AeroController : INotifyPropertyChanged
 			this.balancer.Update(
 				new BalancerInputs(this.CpuTemperature, this.GpuTemperature, this.lastCpuUse, this.lastCpuBusiest,
 					this.lastCpuClock, this.lastGpuUse, this.lastGpuClock),
-				this.balancePriority / 100.0, gpuTarget, this.cpuTempTarget, this.gpuThermalTarget);
+				this.balancePriority / 100.0, gpuTarget, this.balancerCpuTarget, this.gpuThermalTarget);
 
 			cpuLimit = this.balancer.CpuCap;
 			gpuLimit = this.balancer.GpuCap;
 			target = gpuTarget;
 			this.gpuGovernor.Reset();
+			this.cpuGovernor.Reset();
 
 			// Optional: while heat holds the GPU back, slow the CPU further if it has room (never higher than auto
-			// balance), so its heat goes to the GPU.
-			if (this.frameRateCpuSaver)
+			// balance), so its heat goes to the GPU. Not with "CPU first".
+			if (this.frameRateCpuSaver && this.BalanceAllowsCpuSlowing)
 			{
 				bool gpuHeldByHeat = (this.balancer.GpuCap is > 0 and < 1500 || this.gpuThermalTarget) && !this.balancer.CpuLimited;
 				this.cpuSaver.Update(this.lastGpuUse, this.lastCpuBusiest, this.lastCpuUse, this.lastCpuClock, cpuLimit, gpuHeldByHeat);
@@ -2625,6 +3139,11 @@ public class AeroController : INotifyPropertyChanged
 			governorCap = this.gpuGovernor.Update(target, this.GpuTemperature, this.lastGpuUse, this.lastGpuClock);
 			if (governorCap > 0)
 				gpuLimit = gpuLimit > 0 ? Math.Min(gpuLimit, governorCap) : governorCap;
+
+			// Same for the CPU's temperature limit.
+			int cpuGovernorCap = this.cpuGovernor.Update(gaming ? this.cpuTempTarget : this.cpuTempTargetNormal, this.CpuTemperature, this.lastCpuUse, this.lastCpuClock);
+			if (cpuGovernorCap > 0)
+				cpuLimit = cpuLimit > 0 ? Math.Min(cpuLimit, cpuGovernorCap) : cpuGovernorCap;
 		}
 
 		// GPU undervolt: keep the GPU at or below its normal top speed, so the offset only ever lowers the voltage
@@ -3125,7 +3644,9 @@ public class AeroController : INotifyPropertyChanged
 			this.GameFanProfile = Enum.IsDefined(typeof(FanProfile), s.GameFanProfile) ? (FanProfile)s.GameFanProfile : FanProfile.Gaming;
 			this.GameThermalTarget = s.GameThermalTarget;
 			this.GameDetectByGpu = s.GameDetectByGpu;
-			this.loadList(this.GameList, s.GameExeList);
+			this.GameList.Clear();
+			foreach (string app in s.Profiles[s.ActiveProfile].Apps)
+				this.GameList.Add(app);
 			this.loadList(this.NotGameList, s.NotGameList);
 			this.saveGameLists();
 			this.ThrottleLogging = s.ThrottleLogging;
@@ -3143,7 +3664,9 @@ public class AeroController : INotifyPropertyChanged
 			this.CpuPowerSaving = s.CpuPowerSaving;
 			this.FrameRateCpuSaver = s.FrameRateCpuSaver;
 			this.BalancePriority = s.BalancePriority;
-			this.CpuTempTarget = s.CpuTempTarget is >= 70 and <= 100 ? s.CpuTempTarget : 85;
+			this.CpuTempTarget = s.CpuTempTarget is 0 or (>= 70 and <= 100) ? s.CpuTempTarget : 85;
+			this.CpuTempTargetNormal = s.CpuTempTargetNormal is 0 or (>= 70 and <= 100) ? s.CpuTempTargetNormal : 0;
+			this.GpuTempTargetNormal = s.GpuTempTargetNormal is 0 or (>= 60 and <= 90) ? s.GpuTempTargetNormal : 0;
 			this.KeyboardEffect = s.KeyboardEffect;
 			this.KeyboardPresetColor = Enum.IsDefined(typeof(RgbEffectColor), s.KeyboardPresetColor) ? (RgbEffectColor)s.KeyboardPresetColor : RgbEffectColor.White;
 			this.KeyboardSpeed = s.KeyboardSpeed;
@@ -3158,6 +3681,8 @@ public class AeroController : INotifyPropertyChanged
 			this.FanProfileInvalid = true;
 			this.loading = false;
 		}
+
+		this.refreshProfiles();
 	}
 
 	private async Task applyFanProfileAsync()

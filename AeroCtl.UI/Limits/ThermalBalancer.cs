@@ -126,7 +126,8 @@ public sealed class ThermalBalancer
 	/// Works out the caps for now. Call about once a second while gaming.
 	/// </summary>
 	/// <param name="i">Current readings.</param>
-	/// <param name="gpuPriority">0 = favour the CPU, 1 = favour the GPU.</param>
+	/// <param name="gpuPriority">0 = favour the CPU, 1 = favour the GPU, in five steps (0, 0.25, 0.5, 0.75, 1): CPU first,
+	/// mostly CPU, even, mostly GPU, GPU first.</param>
 	/// <param name="gpuTarget">GPU temperature to stay at or below (°C).</param>
 	/// <param name="cpuTarget">CPU temperature to stay at or below (°C).</param>
 	/// <param name="thermalTargetOn">Whether the aggressive thermal target is on.</param>
@@ -144,7 +145,13 @@ public sealed class ThermalBalancer
 		// The GPU is waiting for the CPU (e.g. a big fight in an ARPG): the CPU is the bottleneck.
 		bool cpuBound = gpuUse < 80.0 && (i.CpuBusiestCore is >= 80.0 || i.CpuUse is >= 70.0);
 		bool gpuBusy = gpuUse >= 88.0;
-		bool favourGpu = gpuPriority >= 0.5;
+
+		// The slider's five steps.
+		int step = Math.Clamp((int)Math.Round(gpuPriority * 4.0), 0, 4);
+		bool cpuFirst = step == 0;          // The CPU is never slowed for the GPU, not even with spare GPU capacity.
+		bool favourGpu = step >= 2;         // The CPU gives way when the GPU nears its limit ...
+		bool cpuGivesFirst = step >= 3;     // ... before the GPU's own clock is lowered.
+		int cpuGiveStep = step >= 4 ? 300 : 100;
 
 		// With the thermal target on, the firmware keeps the GPU cool by slowing it down, so its temperature no longer
 		// shows how much it's being held back. A busy GPU then counts as being at its limit: the CPU keeps giving up
@@ -161,7 +168,17 @@ public sealed class ThermalBalancer
 		// full speed, because a GPU slowed down (by us or by NVIDIA's heat limit) looks busy without doing more work.
 		double gpuClock = i.GpuClock ?? 0.0;
 		double gpuWork = this.gpuUseAvg * Math.Min(gpuClock, gpuTopClock) / gpuTopClock;
-		if (gpuClock > 0.0 && gpuUse >= 20.0 && this.gpuUseAvg < 85.0 && gpuWork < 50.0 && now >= this.spareBlockedUntil)
+		if (cpuFirst)
+		{
+			// Nothing to share: the CPU keeps its speed, the GPU looks after its own heat.
+			this.cpuLimitedSince = DateTime.MaxValue;
+			if (this.CpuLimited)
+			{
+				this.CpuLimited = false;
+				this.SpareSince = DateTime.MaxValue;
+			}
+		}
+		else if (gpuClock > 0.0 && gpuUse >= 20.0 && this.gpuUseAvg < 85.0 && gpuWork < 50.0 && now >= this.spareBlockedUntil)
 		{
 			if (this.cpuLimitedSince == DateTime.MaxValue)
 				this.cpuLimitedSince = now;
@@ -224,15 +241,14 @@ public sealed class ThermalBalancer
 			{
 				// The GPU is the bottleneck and near its limit: take heat out of the shared cooling via the CPU first.
 				// The stronger the GPU priority, the faster.
-				int amount = gpuPriority >= 0.8 ? 300 : 100;
-				this.cutCpu(i, amount);
+				this.cutCpu(i, cpuGiveStep);
 				this.Reason = this.cpuCap <= CpuFloor
 					? "CPU at its lowest; GPU heat handled by its own clock"
 					: gpuOver < -1.0
 						? "GPU held back by the thermal target, giving it the CPU's share of the cooling"
 						: "GPU near its limit, giving it the CPU's share of the cooling";
 			}
-			else if (gpuOver <= -4.0 && cpuOver <= -4.0 && !gpuHeld && this.cpuCap < cpuCeiling)
+			else if (cpuOver <= -4.0 && (cpuFirst || gpuOver <= -4.0) && !gpuHeld && this.cpuCap < cpuCeiling)
 			{
 				this.cpuCap += 100;
 				this.Reason = "Cool enough, giving the CPU some speed back";
@@ -246,8 +262,9 @@ public sealed class ThermalBalancer
 		{
 			this.lastGpu = now;
 
-			// With GPU priority, let the CPU give up its heat first, unless the GPU is well over its target.
-			bool cpuCanStillGive = favourGpu && this.cpuCap > CpuFloor && !cpuBound && now >= this.cpuHoldUntil;
+			// With GPU priority, let the CPU give up its heat first, unless the GPU is well over its target. ("Even":
+			// both at once.)
+			bool cpuCanStillGive = cpuGivesFirst && this.cpuCap > CpuFloor && !cpuBound && now >= this.cpuHoldUntil;
 			bool cutGpu = gpuOver >= 1.0 && (!cpuCanStillGive || gpuOver >= 3.0);
 
 			// With CPU priority, a hot CPU also gets help from a cooler GPU (shared heat pipes).

@@ -19,7 +19,8 @@ public partial class MainWindow : Window
 {
 	public AeroController Controller { get; }
 
-	public string GitInfo => $"AeroCtl Plus 1.0 (based on AeroCtl v{ThisAssembly.Git.BaseTag})";
+	// The original AeroCtl version this fork is based on (git tags in this repo are AeroCtl Plus's own releases).
+	public string GitInfo => "AeroCtl Plus 1.1 (based on AeroCtl v0.5.1)";
 
 	public MainWindow(AeroController controller)
 	{
@@ -75,6 +76,10 @@ public partial class MainWindow : Window
 			return;
 
 		this.narrowLayout = narrow;
+		System.Windows.Controls.Grid.SetColumnSpan(this.TopLeft, narrow ? 2 : 1);
+		System.Windows.Controls.Grid.SetRow(this.TopRight, narrow ? 1 : 0);
+		System.Windows.Controls.Grid.SetColumn(this.TopRight, narrow ? 0 : 1);
+		System.Windows.Controls.Grid.SetColumnSpan(this.TopRight, narrow ? 2 : 1);
 		System.Windows.Controls.Grid.SetColumnSpan(this.LeftPanel, narrow ? 2 : 1);
 		System.Windows.Controls.Grid.SetRow(this.RightPanel, narrow ? 1 : 0);
 		System.Windows.Controls.Grid.SetColumn(this.RightPanel, narrow ? 0 : 1);
@@ -147,6 +152,101 @@ public partial class MainWindow : Window
 			this.refreshingApps = false;
 		});
 	}
+
+	#region Profiles
+
+	private void onProfileTabClicked(object sender, RoutedEventArgs e)
+	{
+		if (sender is FrameworkElement { Tag: int index })
+			this.Controller.SelectProfile(index);
+	}
+
+	private void onDeleteProfileClicked(object sender, RoutedEventArgs e)
+	{
+		e.Handled = true;
+		if (sender is not FrameworkElement { Tag: int index } || index <= 0 || index >= this.Controller.ProfileTabs.Count)
+			return;
+
+		string name = this.Controller.ProfileTabs[index].Name;
+		MessageBoxResult answer = MessageBox.Show(this,
+			$"Delete the {name} profile? Its games and apps then use the Default profile.",
+			"Delete profile", MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel);
+		if (answer == MessageBoxResult.OK)
+			this.Controller.DeleteProfile(index);
+	}
+
+	private void onProfileNameKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+	{
+		if (e.Key != System.Windows.Input.Key.Enter || sender is not System.Windows.Controls.TextBox box)
+			return;
+
+		box.GetBindingExpression(System.Windows.Controls.TextBox.TextProperty)?.UpdateSource();
+		e.Handled = true;
+	}
+
+	private bool refreshingProfileApps;
+
+	private async void onAddProfileDropDownOpened(object sender, EventArgs e)
+	{
+		this.refreshingProfileApps = true;
+		try
+		{
+			this.AddProfileBox.ItemsSource = await this.Controller.GetNewProfileChoicesAsync();
+			this.AddProfileBox.SelectedItem = null;
+		}
+		finally
+		{
+			this.refreshingProfileApps = false;
+		}
+	}
+
+	private void onAddProfileSelected(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+	{
+		if (this.refreshingProfileApps || this.AddProfileBox.SelectedItem is not AeroController.NewProfileChoice choice)
+			return;
+
+		this.Controller.AddProfile(choice.Exe);
+
+		// Back to the "New profile" placeholder.
+		this.Dispatcher.BeginInvoke(() =>
+		{
+			this.refreshingProfileApps = true;
+			this.AddProfileBox.SelectedItem = null;
+			this.refreshingProfileApps = false;
+		});
+	}
+
+	private System.Windows.Controls.ToolTip balanceTip;
+
+	/// <summary>
+	/// Explains the slider notch under the mouse.
+	/// </summary>
+	private void onBalanceSliderMouseMove(object sender, System.Windows.Input.MouseEventArgs e)
+	{
+		if (sender is not System.Windows.Controls.Slider slider || slider.ActualWidth <= 14.0)
+			return;
+
+		if (this.balanceTip == null)
+		{
+			this.balanceTip = new System.Windows.Controls.ToolTip { MaxWidth = 420 };
+			slider.ToolTip = this.balanceTip;
+			System.Windows.Controls.ToolTipService.SetInitialShowDelay(slider, 150);
+			System.Windows.Controls.ToolTipService.SetShowDuration(slider, 60000);
+		}
+
+		// The thumb is 14 px wide, so the notches run from 7 px in from each end.
+		double x = e.GetPosition(slider).X;
+		double fraction = Math.Clamp((x - 7.0) / (slider.ActualWidth - 14.0), 0.0, 1.0);
+		AeroController.BalanceStep step = AeroController.BalanceStepFor((int)Math.Round(fraction * 100.0));
+		bool current = step.Value == this.Controller.BalancePriority;
+		this.balanceTip.Content = new System.Windows.Controls.TextBlock
+		{
+			TextWrapping = TextWrapping.Wrap,
+			Text = $"{step.Name}{(current ? " (selected)" : "")}: {step.Description}",
+		};
+	}
+
+	#endregion
 
 	private void onRemoveChipClicked(object sender, RoutedEventArgs e)
 	{

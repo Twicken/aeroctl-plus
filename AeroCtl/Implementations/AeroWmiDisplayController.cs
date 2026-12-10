@@ -134,14 +134,25 @@ public class AeroWmiDisplayController(AeroWmi wmi) : IDisplayController
 		if (devName == null)
 			return false;
 
+		// Only a rate the built-in screen itself offers at its current resolution.
+		if (!this.GetIntegratedDisplayFrequencies().Contains(newFreq))
+			return false;
+
 		DEVMODEW current = default;
 		current.dmSize = (ushort)Marshal.SizeOf<DEVMODEW>();
 		if (!PInvoke.EnumDisplaySettings(devName, ENUM_DISPLAY_SETTINGS_MODE.ENUM_CURRENT_SETTINGS, ref current))
 			return false;
 
-		current.dmDisplayFrequency = newFreq;
-		PInvoke.ChangeDisplaySettings(current, 0);
+		if (current.dmDisplayFrequency == newFreq)
+			return true;
 
-		return true;
+		current.dmDisplayFrequency = newFreq;
+
+		// Change the built-in screen only. ChangeDisplaySettings (used before) changes the main display, which is
+		// an external monitor when that's set as the main one: it got the built-in screen's mode (e.g. 60 Hz).
+		return changeDisplaySettingsEx(devName, ref current, IntPtr.Zero, 0, IntPtr.Zero) == 0;
 	}
+
+	[DllImport("user32.dll", EntryPoint = "ChangeDisplaySettingsExW", CharSet = CharSet.Unicode, ExactSpelling = true)]
+	private static extern int changeDisplaySettingsEx(string deviceName, ref DEVMODEW devMode, IntPtr hwnd, uint flags, IntPtr param);
 }

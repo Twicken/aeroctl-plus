@@ -6,7 +6,7 @@
         xmlns:local="clr-namespace:AeroCtl.UI"
         mc:Ignorable="d"
         DataContext="{Binding RelativeSource={RelativeSource Self}}"
-        Title="AeroCtl Plus" Width="1080" MinWidth="520" SizeToContent="Height" ResizeMode="CanResizeWithGrip"
+        Title="AeroCtl Plus" Width="1160" MinWidth="520" SizeToContent="Height" ResizeMode="CanResizeWithGrip"
         WindowStartupLocation="CenterScreen"
         MaxHeight="{Binding Source={x:Static SystemParameters.WorkArea}, Path=Height}"
         Background="{DynamicResource Theme.Background}" Foreground="{DynamicResource Theme.Foreground}"
@@ -65,6 +65,61 @@
 		<DataTemplate x:Key="FrequencyItem">
 			<TextBlock Text="{Binding Converter={StaticResource DispFreqConv}}" />
 		</DataTemplate>
+		<!-- A profile tab at the top of the window (a radio button drawn like a browser tab). -->
+		<Style x:Key="ProfileTab" TargetType="RadioButton">
+			<Setter Property="Foreground" Value="{DynamicResource Theme.ForegroundDim}" />
+			<Setter Property="FocusVisualStyle" Value="{x:Null}" />
+			<Setter Property="Margin" Value="0 0 2 -1" />
+			<Setter Property="MinWidth" Value="96" />
+			<Setter Property="Template">
+				<Setter.Value>
+					<ControlTemplate TargetType="RadioButton">
+						<Border x:Name="Bd" Background="Transparent" BorderBrush="Transparent" BorderThickness="1 1 1 0"
+						        CornerRadius="8 8 0 0" Padding="12 6 8 7" SnapsToDevicePixels="True">
+							<ContentPresenter VerticalAlignment="Center" />
+						</Border>
+						<ControlTemplate.Triggers>
+							<Trigger Property="IsMouseOver" Value="True">
+								<Setter TargetName="Bd" Property="Background" Value="{DynamicResource Theme.Hover}" />
+							</Trigger>
+							<Trigger Property="IsChecked" Value="True">
+								<Setter TargetName="Bd" Property="Background" Value="{DynamicResource Theme.Surface}" />
+								<Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource Theme.Border}" />
+								<Setter Property="Foreground" Value="{DynamicResource Theme.Foreground}" />
+								<Setter Property="FontWeight" Value="SemiBold" />
+							</Trigger>
+						</ControlTemplate.Triggers>
+					</ControlTemplate>
+				</Setter.Value>
+			</Setter>
+		</Style>
+
+		<!-- A lighter panel holding darker section boxes (the profile page, and the shared box at the bottom). -->
+		<Style x:Key="Panel" TargetType="Border">
+			<Setter Property="Background" Value="{DynamicResource Theme.Surface}" />
+			<Setter Property="BorderBrush" Value="{DynamicResource Theme.Border}" />
+			<Setter Property="BorderThickness" Value="1" />
+			<Setter Property="CornerRadius" Value="8" />
+			<Setter Property="Padding" Value="0 0 0 8" />
+			<Setter Property="SnapsToDevicePixels" Value="True" />
+			<Style.Resources>
+				<Style TargetType="GroupBox" BasedOn="{StaticResource {x:Type GroupBox}}">
+					<Setter Property="Background" Value="{DynamicResource Theme.Background}" />
+				</Style>
+			</Style.Resources>
+		</Style>
+
+		<DataTemplate x:Key="ProfileTabItem">
+			<RadioButton Style="{StaticResource ProfileTab}" IsChecked="{Binding IsActive, Mode=OneWay}" Tag="{Binding Index}"
+			             Click="onProfileTabClicked" ToolTip="{Binding ToolTip}">
+				<StackPanel Orientation="Horizontal">
+					<TextBlock Text="{Binding Name}" VerticalAlignment="Center" MaxWidth="180" TextTrimming="CharacterEllipsis" />
+					<Button Content="✕" Tag="{Binding Index}" Click="onDeleteProfileClicked" Padding="4 0" MinHeight="16" Margin="8 0 0 0"
+					        Background="Transparent" BorderBrush="Transparent" FontWeight="Normal" ToolTip="Delete this profile"
+					        Visibility="{Binding CanDelete, Converter={StaticResource BoolVisConv}}" />
+				</StackPanel>
+			</RadioButton>
+		</DataTemplate>
 	</Window.Resources>
 
 	<DockPanel Background="{DynamicResource Theme.Background}">
@@ -90,739 +145,879 @@
 		</StatusBar>
 
 		<ScrollViewer x:Name="MainScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" SizeChanged="onContentSizeChanged">
-			<Grid x:Name="Columns" Margin="0 0 0 8">
-				<Grid.ColumnDefinitions>
-					<ColumnDefinition Width="*" />
-					<ColumnDefinition x:Name="RightColumn" Width="*" />
-				</Grid.ColumnDefinitions>
-				<Grid.RowDefinitions>
-					<RowDefinition Height="Auto" />
-					<RowDefinition Height="Auto" />
-					<RowDefinition Height="Auto" />
-				</Grid.RowDefinitions>
-
-				<!-- Left: cooling and performance -->
-				<StackPanel x:Name="LeftPanel" Grid.Row="0" Grid.Column="0">
-					<!-- Status -->
-					<GroupBox Header="📊  Status">
-						<Grid>
+			<StackPanel Margin="0 0 0 10">
+				<!-- Profiles: one tab each. The selected tab's settings are on the page joined to it. -->
+				<WrapPanel Margin="8 10 8 0" Panel.ZIndex="1">
+					<ItemsControl ItemsSource="{Binding Controller.ProfileTabs}" ItemTemplate="{StaticResource ProfileTabItem}" VerticalAlignment="Bottom">
+						<ItemsControl.ItemsPanel>
+							<ItemsPanelTemplate>
+								<WrapPanel />
+							</ItemsPanelTemplate>
+						</ItemsControl.ItemsPanel>
+					</ItemsControl>
+					<Grid Width="150" Margin="8 0 0 4" VerticalAlignment="Center">
+						<ComboBox x:Name="AddProfileBox" DisplayMemberPath="Label" MaxDropDownHeight="360"
+						          DropDownOpened="onAddProfileDropDownOpened" SelectionChanged="onAddProfileSelected"
+						          ToolTip="Add a profile: a copy of the settings in use, for a running game or app (it's then used whenever that app runs) or a blank one you pick by hand." />
+						<TextBlock Margin="9 0 0 0" VerticalAlignment="Center" IsHitTestVisible="False"
+						           Foreground="{DynamicResource Theme.ForegroundDim}">+ New profile…</TextBlock>
+					</Grid>
+				</WrapPanel>
+				<!-- The selected tab's page: same colour as the tab, its sections a shade darker -->
+				<Border Style="{StaticResource Panel}" Margin="8 0 8 0" CornerRadius="0 8 8 8">
+					<StackPanel>
+						<!-- The selected profile itself: blends into its tab -->
+						<Grid Margin="20 12 20 6">
 							<Grid.ColumnDefinitions>
 								<ColumnDefinition Width="Auto" />
-								<ColumnDefinition Width="*" />
+								<ColumnDefinition Width="*" MaxWidth="300" />
+								<ColumnDefinition Width="40" />
+								<ColumnDefinition Width="Auto" />
+								<ColumnDefinition Width="2*" />
 							</Grid.ColumnDefinitions>
 							<Grid.RowDefinitions>
 								<RowDefinition Height="Auto" />
 								<RowDefinition Height="Auto" />
-								<RowDefinition Height="Auto" />
-								<RowDefinition Height="Auto" />
-								<RowDefinition Height="Auto" />
-								<RowDefinition Height="Auto" />
-								<RowDefinition Height="Auto" />
-								<RowDefinition Height="Auto" />
-								<RowDefinition Height="Auto" />
-								<RowDefinition Height="Auto" />
-								<RowDefinition Height="Auto" />
 							</Grid.RowDefinitions>
 
-							<TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource FieldLabel}" ToolTip="Temperature · use · clock speed">CPU</TextBlock>
-							<TextBlock Grid.Row="0" Grid.Column="1" Margin="0 3" Style="{StaticResource WarnText}"
-							           Text="{Binding Path=Controller.CpuThrottleText, Mode=OneWay}"
-							           Tag="{Binding Path=Controller.CpuThrottling, Mode=OneWay}" />
+							<TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource FieldLabel}">Profile name</TextBlock>
+							<TextBox Grid.Row="0" Grid.Column="1" VerticalAlignment="Center" Text="{Binding Controller.ProfileNameEdit, UpdateSourceTrigger=LostFocus}"
+							         IsEnabled="{Binding Controller.ProfileCanEdit}" KeyDown="onProfileNameKeyDown"
+							         ToolTip="Each tab is a profile with its own copy of every setting below: performance limits, game mode, fans, keyboard lighting, display and battery. Status and System are shared. The Default profile can't be renamed or deleted."
+							         ToolTipService.ShowOnDisabled="True" />
+							<CheckBox Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" Margin="0 8 0 0" VerticalAlignment="Top" IsChecked="{Binding Controller.ReturnToDefaultAfterGame}"
+							          ToolTip="When a game or app that switched profiles closes, switch to the Default profile. Unticked: back to the profile you last picked by clicking its tab. (Shared by all profiles.)">
+								Switch back to Default when the game closes
+							</CheckBox>
 
-							<TextBlock Grid.Row="1" Grid.Column="0" Style="{StaticResource FieldLabel}"
-							           ToolTip="The NVIDIA RTX GPU. Temperature and use come from the laptop and Windows, so reading them never wakes it up.">NVIDIA</TextBlock>
-							<TextBlock Grid.Row="1" Grid.Column="1" Margin="0 3" Style="{StaticResource WarnText}"
-							           Text="{Binding Path=Controller.GpuThrottleText, Mode=OneWay}"
-							           Tag="{Binding Path=Controller.GpuThrottling, Mode=OneWay}" />
-
-							<TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource FieldLabel}"
-							           ToolTip="The Intel graphics built into the CPU. Windows uses it for the desktop and for apps that don't ask for the NVIDIA GPU.">Intel</TextBlock>
-							<TextBlock Grid.Row="2" Grid.Column="1" Margin="0 3" Text="{Binding Path=Controller.IntelGpuText, Mode=OneWay}" />
-
-							<TextBlock Grid.Row="3" Grid.Column="0" Style="{StaticResource FieldLabel}">Power</TextBlock>
-							<TextBlock Grid.Row="3" Grid.Column="1" Margin="0 3" TextWrapping="Wrap" Text="{Binding Path=Controller.PowerText, Mode=OneWay}"
-							           ToolTip="CPU: Intel's own measurement. GPU: NVIDIA's (read while the GPU is busy). Total: measured exactly on battery; when plugged in it's CPU + GPU + the rest of the laptop (screen, memory, SSD, fans), which AeroCtl learns while you're on battery. 'From the charger' includes battery charging. The peak is the highest total in the last 5 minutes." />
-
-							<TextBlock Grid.Row="4" Grid.Column="0" Style="{StaticResource FieldLabel}"
-							           Visibility="{Binding Path=Controller.FrameRateText, Mode=OneWay, Converter={StaticResource NotNullVisConv}}">Frames</TextBlock>
-							<TextBlock Grid.Row="4" Grid.Column="1" Margin="0 3" TextWrapping="Wrap" FontWeight="SemiBold"
-							           Text="{Binding Path=Controller.FrameRateText, Mode=OneWay}"
-							           Visibility="{Binding Path=Controller.FrameRateText, Mode=OneWay, Converter={StaticResource NotNullVisConv}}"
-							           ToolTip="The game's frame rate while game mode is on, from Windows' own graphics events (the same source PresentMon and NVIDIA FrameView use), so it works whichever monitor the game is on. 1% low: the frame rate of the slowest 1% of frames over the last 10 s; a big gap to the frame rate means stutter. Slowest frame: the longest single frame in that time." />
-
-							<TextBlock Grid.Row="5" Grid.Column="0" Style="{StaticResource FieldLabel}">Fans</TextBlock>
-							<TextBlock Grid.Row="5" Grid.Column="1" Margin="0 3" ToolTip="Fan speeds and duty as reported by the laptop.">
-								<Run Text="{Binding Path=Controller.FanRpm1, Mode=OneWay}" /><Run Text=" / " /><Run Text="{Binding Path=Controller.FanRpm2, Mode=OneWay}" /><Run Text=" RPM · " /><Run Text="{Binding Path=Controller.FanPwm, Mode=OneWay, StringFormat=F0}" /><Run Text="% duty" />
+							<TextBlock Grid.Row="0" Grid.Column="3" Style="{StaticResource FieldLabel}" VerticalAlignment="Top" Margin="0 7 10 3"
+							           ToolTip="Games and apps that switch to this profile while they run.">
+								Use it for
 							</TextBlock>
-
-							<TextBlock Grid.Row="6" Grid.Column="0" Grid.ColumnSpan="2" Margin="0 4 0 0" TextWrapping="Wrap"
-							           Foreground="{DynamicResource Theme.Good}" FontWeight="SemiBold"
-							           Text="{Binding Path=Controller.GameModeSummary, Mode=OneWay}"
-							           Visibility="{Binding Path=Controller.GameModeSummary, Mode=OneWay, Converter={StaticResource NotNullVisConv}}"
-							           ToolTip="Picking a fan profile or changing the thermal target while the game runs overrides game mode until the game closes." />
-
-							<TextBlock Grid.Row="7" Grid.Column="0" Grid.ColumnSpan="2" Margin="0 2 0 0" Style="{StaticResource DimText}"
-							           Visibility="{Binding Path=Controller.SoftwareFanStatus, Mode=OneWay, Converter={StaticResource NotNullVisConv}}">
-								<Run Text="Software fan: " /><Run Text="{Binding Path=Controller.SoftwareFanStatus, Mode=OneWay}" />
-							</TextBlock>
-
-							<Separator Grid.Row="8" Grid.Column="0" Grid.ColumnSpan="2" />
-
-							<DockPanel Grid.Row="9" Grid.Column="0" Grid.ColumnSpan="2" LastChildFill="True">
-								<StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top" Margin="10 0 0 0">
-									<CheckBox IsChecked="{Binding Controller.ThrottleLogging}" Margin="0"
-									          ToolTip="Writes a line every second to throttle-log.csv (next to AeroCtl's settings) so you can check a gaming session afterwards.">
-										Log to file
-									</CheckBox>
-									<TextBlock Margin="10 0 0 0" VerticalAlignment="Center">
-										<Hyperlink Click="onOpenLogFolderClicked">Open folder</Hyperlink>
-									</TextBlock>
-								</StackPanel>
-								<TextBlock Style="{StaticResource DimText}" Text="{Binding Path=Controller.ThrottleHistoryText, Mode=OneWay}" />
-							</DockPanel>
-
-						</Grid>
-					</GroupBox>
-
-					<!-- Performance limits -->
-					<GroupBox Header="⚡  Performance limits">
-						<StackPanel>
-							<Grid>
-								<Grid.ColumnDefinitions>
-									<ColumnDefinition Width="Auto" />
-									<ColumnDefinition Width="*" />
-									<ColumnDefinition Width="*" />
-									<ColumnDefinition Width="Auto" />
-								</Grid.ColumnDefinitions>
-								<Grid.RowDefinitions>
-									<RowDefinition Height="Auto" />
-									<RowDefinition Height="Auto" />
-									<RowDefinition Height="Auto" />
-								</Grid.RowDefinitions>
-
-								<TextBlock Grid.Row="0" Grid.Column="1" Style="{StaticResource DimText}" Margin="2 0 0 2"
-								           ToolTip="Caps the CPU's top speed through Windows' power plan. Less heat and noise; most games barely notice 3.5 GHz.">
-									CPU max speed
-								</TextBlock>
-								<TextBlock Grid.Row="0" Grid.Column="2" Style="{StaticResource DimText}" Margin="6 0 0 2"
-								           ToolTip="Caps the NVIDIA GPU's core clock through its driver. Only applied while the GPU is awake, so it never keeps it from sleeping.">
-									GPU max speed
-								</TextBlock>
-								<StackPanel Grid.Row="0" Grid.Column="3" Orientation="Horizontal" Margin="12 0 0 2"
-								            ToolTip="Gigabyte's 'aggressive thermal target' (the firmware's Quiet fan mode turns it on): holds the CPU to about 14 W (~2 GHz), which leaves the shared cooling and power for the GPU. Helps games limited by the GPU (e.g. Path of Exile 2), hurts games limited by the CPU (e.g. Rocket League at high frame rates). Your choice is remembered and put back whenever the fan profile changes, after sleep, etc.">
-									<TextBlock Style="{StaticResource DimText}">Thermal target</TextBlock>
-									<ContentControl Style="{StaticResource FactoryBadge}" />
-								</StackPanel>
-
-								<TextBlock Grid.Row="1" Grid.Column="0" Style="{StaticResource FieldLabel}">Normally</TextBlock>
-								<ComboBox Grid.Row="1" Grid.Column="1" ItemsSource="{x:Static local:AeroController.CpuLimitChoices}"
-								          DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding Controller.CpuMaxMhzNormal}" />
-								<ComboBox Grid.Row="1" Grid.Column="2" Margin="6 1 1 1" ItemsSource="{x:Static local:AeroController.GpuLimitChoices}"
-								          DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding Controller.GpuMaxMhzNormal}" />
-								<CheckBox Grid.Row="1" Grid.Column="3" Margin="12 0 0 0" VerticalAlignment="Center"
-								          IsChecked="{Binding Controller.NormalThermalTarget}" IsEnabled="{Binding Controller.GpuThermalTargetSupported}"
-								          ToolTip="Thermal target (CPU held to about 14 W) when you're not gaming. Ticked here = on all the time, games included, which slows down games that need CPU speed. Remembered and re-applied after fan profile changes and sleep. While gaming, the green game mode line shows whether it's actually on.">
-									On
-								</CheckBox>
-
-								<TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource FieldLabel}">While gaming</TextBlock>
-								<ComboBox Grid.Row="2" Grid.Column="1" ItemsSource="{x:Static local:AeroController.CpuLimitChoices}" IsEnabled="{Binding Controller.FixedGamingLimits}"
-								          DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding Controller.CpuMaxMhzGaming}" />
-								<ComboBox Grid.Row="2" Grid.Column="2" Margin="6 1 1 1" ItemsSource="{x:Static local:AeroController.GpuLimitChoices}" IsEnabled="{Binding Controller.FixedGamingLimits}"
-								          DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding Controller.GpuMaxMhzGaming}" />
-								<CheckBox Grid.Row="2" Grid.Column="3" Margin="12 0 0 0" VerticalAlignment="Center"
-								          IsChecked="{Binding Controller.GameThermalTarget}" IsEnabled="{Binding Controller.GameThermalTargetEditable}"
-								          ToolTip="Turn the aggressive thermal target on while a game runs (whatever the fan profile does). Unticked = use your normal choice. With auto balance on, auto balance switches it on when the GPU gets near its limit instead.">
-									On
-								</CheckBox>
-							</Grid>
-
-							<CheckBox Margin="0 6 0 0" IsChecked="{Binding Controller.CpuPowerSaving}"
-							          ToolTip="Gigabyte's power plan keeps the CPU at full speed all the time when plugged in, even when it's doing nothing (about 20 W on this laptop). With this on, AeroCtl lets the CPU slow down when it isn't busy (minimum processor state 5%, balanced energy preference) and puts the plan's full-speed settings back while a game runs. Only Windows power plan settings are changed; unticking this or closing AeroCtl puts them back.">
-								Save CPU power when not gaming
-							</CheckBox>
-
-							<StackPanel Orientation="Horizontal" Margin="0 6 0 0"
-							            ToolTip="While a game runs, AeroCtl lowers the GPU's clock a little at a time when it goes over this temperature, and gives speed back when it cools down. Steadier frame rates than letting the GPU hit NVIDIA's 87 °C limit, which drops the clock suddenly.">
-								<TextBlock Style="{StaticResource FieldLabel}">While gaming, keep the GPU at or below</TextBlock>
-								<ComboBox MinWidth="190" ItemsSource="{x:Static local:AeroController.GpuTempTargetChoices}" DisplayMemberPath="Label"
-								          SelectedValuePath="Value" SelectedValue="{Binding Controller.GpuTempTargetGaming}" />
-							</StackPanel>
-
-							<CheckBox Margin="0 8 0 0" IsChecked="{Binding Controller.AutoBalance}"
-							          ToolTip="While a game runs, AeroCtl shares the cooling between CPU and GPU: it runs the CPU only as fast as the game needs (less heat, and more power for the GPU), speeds it back up when the GPU starts waiting for it, and eases the GPU's clock to hold its target temperature. It also turns the thermal target on while the GPU is the bottleneck and near its limit, and off again when the game becomes CPU-limited. Replaces the fixed 'while gaming' limits above.">
-								Auto-balance CPU and GPU heat while gaming
-							</CheckBox>
-							<Grid Margin="0 2 0 0" Visibility="{Binding Path=Controller.AutoBalance, Converter={StaticResource BoolVisConv}}">
-								<Grid.ColumnDefinitions>
-									<ColumnDefinition Width="Auto" />
-									<ColumnDefinition Width="*" />
-								</Grid.ColumnDefinitions>
-								<Grid.RowDefinitions>
-									<RowDefinition Height="Auto" />
-									<RowDefinition Height="Auto" />
-									<RowDefinition Height="Auto" />
-									<RowDefinition Height="Auto" />
-								</Grid.RowDefinitions>
-
-								<TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource FieldLabel}"
-								           ToolTip="Which chip gets the cooling when it runs short. Most games need the GPU more; CPU-heavy games (strategy, simulators) may prefer the CPU side.">
-									More cooling for
-								</TextBlock>
-								<DockPanel Grid.Row="0" Grid.Column="1">
-									<TextBlock DockPanel.Dock="Left" Style="{StaticResource DimText}" VerticalAlignment="Center" Margin="0 0 8 0">CPU</TextBlock>
-									<TextBlock DockPanel.Dock="Right" Style="{StaticResource DimText}" VerticalAlignment="Center" Margin="8 0 0 0">GPU</TextBlock>
-									<Slider Minimum="0" Maximum="100" TickFrequency="25" TickPlacement="BottomRight" IsSnapToTickEnabled="True"
-									        VerticalAlignment="Center" Value="{Binding Controller.BalancePriority}" />
-								</DockPanel>
-
-								<TextBlock Grid.Row="1" Grid.Column="0" Style="{StaticResource FieldLabel}">Keep the CPU at or below</TextBlock>
-								<ComboBox Grid.Row="1" Grid.Column="1" HorizontalAlignment="Left" MinWidth="110"
-								          ItemsSource="{x:Static local:AeroController.CpuTempTargetChoices}" DisplayMemberPath="Label"
-								          SelectedValuePath="Value" SelectedValue="{Binding Controller.CpuTempTarget}" />
-
-								<CheckBox Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2" Margin="0 4 0 0"
-								          IsChecked="{Binding Controller.AutoBalanceThermalTarget}" IsEnabled="{Binding Controller.GpuThermalTargetSupported}"
-								          ToolTip="Auto balance's last resort: it turns the thermal target on (CPU held to about 14 W) only when the GPU is the bottleneck, near its limit, and the fans are already at full speed, so the cooling and power go to the GPU. It turns it off again when the GPU stops being the bottleneck (e.g. a game that needs CPU speed), or when the GPU has cooled well below its limit with the fans below full. Untick to use the 'while gaming' thermal target box above instead.">
-									<StackPanel Orientation="Horizontal">
-										<TextBlock>Thermal target as a last resort (GPU the bottleneck, fans at full)</TextBlock>
-										<ContentControl Style="{StaticResource FactoryBadge}" />
-									</StackPanel>
-								</CheckBox>
-
-								<CheckBox Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="2" Margin="0 4 0 0"
-								          IsChecked="{Binding Controller.FrameRateCpuSaver}"
-								          ToolTip="For games where heat holds the GPU back and the GPU is the bottleneck (e.g. Path of Exile 2): slows the CPU further than auto balance does, as long as no CPU core is near busy, down to 1.6 GHz. The CPU and GPU share heat pipes, so the heat saved lets auto balance give the GPU a bit more clock. Where the GPU has spare capacity or isn't held back by heat (e.g. Rocket League) it does nothing. It only lowers the CPU once the game has settled, then holds; if a CPU core gets busy it gives speed back straight away and waits 10 minutes before trying lower again. It only ever adds a lower CPU limit on top of auto balance's own, so unticking it puts everything back exactly as before.">
-									Slow the CPU further when GPU heat is the limit (more cooling for the GPU)
-								</CheckBox>
-							</Grid>
-
-							<StackPanel Orientation="Horizontal" Margin="0 8 0 0"
-							            ToolTip="Moves the GPU's clock/voltage curve up by this much while a game runs, so it runs each speed at a lower voltage: less heat for the same speed, which auto balance turns into more speed. While it's on, the GPU is kept at or below its normal top speed, so it never runs faster than it was built to. Too much makes games or the display driver crash; AeroCtl watches the Windows logs for that and lowers it by itself. Start at +100 MHz and go up 25 at a time once it has been stable for a few hours of gaming.">
-								<TextBlock Style="{StaticResource FieldLabel}">GPU undervolt while gaming</TextBlock>
-								<ComboBox MinWidth="110" ItemsSource="{x:Static local:AeroController.GpuOffsetChoices}" DisplayMemberPath="Label"
-								          SelectedValuePath="Value" SelectedValue="{Binding Controller.GpuClockOffsetMhz}" />
-							</StackPanel>
-							<TextBlock Margin="0 2 0 0" Style="{StaticResource DimText}" TextWrapping="Wrap"
-							           Text="{Binding Path=Controller.GpuOffsetStatus, Mode=OneWay}" />
-
-							<TextBlock Margin="0 6 0 0" Style="{StaticResource WarnDimText}"
-							           Text="{Binding Path=Controller.LimitStatus, Mode=OneWay}" Tag="{Binding Path=Controller.LimitError, Mode=OneWay}" />
-
-							<StackPanel Visibility="{Binding Controller.GpuConfigAvailable, Converter={StaticResource BoolVisConv}}">
-								<Separator />
-								<WrapPanel>
-									<CheckBox Margin="0 3 22 3" IsChecked="{Binding Controller.GpuAiBoost}"
-									          Visibility="{Binding Controller.GpuAiBoostSupported, Converter={StaticResource BoolVisConv}}"
-									          ToolTip="Gigabyte 'AI Boost': seems to overclock the GPU a little (more heat).">
-										<StackPanel Orientation="Horizontal">
-											<TextBlock>GPU boost / OC</TextBlock>
-											<ContentControl Style="{StaticResource FactoryBadge}" />
-										</StackPanel>
-									</CheckBox>
-									<CheckBox Margin="0 3 22 3" IsChecked="{Binding Controller.GpuPowerConfig}"
-									          Visibility="{Binding Controller.GpuPowerConfigSupported, Converter={StaticResource BoolVisConv}}"
-									          ToolTip="+10 W GPU power.">
-										<StackPanel Orientation="Horizontal">
-											<TextBlock>GPU power config</TextBlock>
-											<ContentControl Style="{StaticResource FactoryBadge}" />
-										</StackPanel>
-									</CheckBox>
-									<CheckBox Margin="0 3 22 3" IsChecked="{Binding Controller.GpuDynamicBoost}"
-									          Visibility="{Binding Controller.GpuDynamicBoostSupported, Converter={StaticResource BoolVisConv}}"
-									          ToolTip="GPU power depends on how much the CPU uses.">
-										<StackPanel Orientation="Horizontal">
-											<TextBlock>GPU dynamic boost</TextBlock>
-											<ContentControl Style="{StaticResource FactoryBadge}" />
-										</StackPanel>
-									</CheckBox>
-								</WrapPanel>
-							</StackPanel>
-						</StackPanel>
-					</GroupBox>
-
-					<!-- Auto game mode -->
-					<GroupBox Header="🎮  Auto game mode">
-						<StackPanel>
-							<CheckBox IsChecked="{Binding Controller.AutoGameMode}"
-							          ToolTip="While a game is running, use the gaming fan profile and limits below and in 'Performance limits', then switch back when the game closes.">
-								Switch to game settings automatically while a game is running
-							</CheckBox>
-
-							<Grid Margin="0 4 0 0">
-								<Grid.RowDefinitions>
-									<RowDefinition Height="Auto" />
-									<RowDefinition Height="Auto" />
-									<RowDefinition Height="Auto" />
-									<RowDefinition Height="Auto" />
-								</Grid.RowDefinitions>
-								<Grid.ColumnDefinitions>
-									<ColumnDefinition Width="Auto" />
-									<ColumnDefinition Width="*" />
-								</Grid.ColumnDefinitions>
-
-								<TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource FieldLabel}">Fans while gaming</TextBlock>
-								<StackPanel Grid.Row="0" Grid.Column="1">
-									<ComboBox ItemsSource="{Binding Source={local:Enumeration {x:Type local:FanProfile}}}"
-									          ItemTemplate="{StaticResource FanProfileItem}"
-									          SelectedValue="{Binding Controller.GameFanProfile}" SelectedValuePath="Value" />
-									<StackPanel Orientation="Horizontal" Margin="0 4 0 0"
-									            ToolTip="The software fan has its own curve for gaming ('Custom (software)' while a game runs) and one for the rest of the time (the 'Custom (software)' choice below).">
-										<TextBlock Style="{StaticResource DimText}" VerticalAlignment="Center" Margin="0 0 6 0">Gaming curve:</TextBlock>
-										<Button Click="onEditGameCurveClicked">Edit curve</Button>
-										<Button Click="onEditGameConfigClicked" Margin="6 1 1 1">Settings</Button>
-										<Button Margin="6 1 1 1" Click="onAntiThrottleGameClicked"
-										        ToolTip="Use AeroCtl's software fan while gaming, with a curve tuned against throttling: ramps up early, reacts to how fast the temperature is rising, and goes to full speed before the CPU or GPU hits its limit.">
-											Anti-throttle preset
-										</Button>
-									</StackPanel>
-								</StackPanel>
-
-								<CheckBox Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2"
-								          IsChecked="{Binding Controller.GameDetectByGpu}"
-								          ToolTip="Counts the app in front as a game when it's using the GPU's 3D engine heavily. Browsers, video players, launchers and the like are ignored.">
-									Detect games automatically from GPU use
-								</CheckBox>
-
-								<TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource FieldLabel}" VerticalAlignment="Top" Margin="0 7 10 3"
-								           ToolTip="Apps that always switch game mode on while they're running, even if they don't look like games.">
-									My games
-								</TextBlock>
-								<StackPanel Grid.Row="2" Grid.Column="1">
-									<ItemsControl ItemsSource="{Binding Controller.GameList}" ItemTemplate="{StaticResource AppChip}" Tag="game">
-										<ItemsControl.ItemsPanel>
-											<ItemsPanelTemplate>
-												<WrapPanel />
-											</ItemsPanelTemplate>
-										</ItemsControl.ItemsPanel>
-									</ItemsControl>
-									<Grid Margin="0 2 0 0">
-										<ComboBox x:Name="AddGameBox" DisplayMemberPath="Label" MaxDropDownHeight="360"
-										          DropDownOpened="onAddGameDropDownOpened" SelectionChanged="onAddGameSelected"
-										          ToolTip="Pick a running app to always treat as a game. Apps using the GPU the most are at the top." />
-										<TextBlock Margin="9 0 0 0" VerticalAlignment="Center" IsHitTestVisible="False"
-										           Foreground="{DynamicResource Theme.ForegroundDim}">+ Add a running app…</TextBlock>
-									</Grid>
-								</StackPanel>
-
-								<TextBlock Grid.Row="3" Grid.Column="0" Style="{StaticResource FieldLabel}" VerticalAlignment="Top" Margin="0 7 10 3"
-								           Visibility="{Binding Path=Controller.HasNotGames, Mode=OneWay, Converter={StaticResource BoolVisConv}}"
-								           ToolTip="Apps you said aren't games. Game mode never switches on for them.">
-									Not games
-								</TextBlock>
-								<ItemsControl Grid.Row="3" Grid.Column="1" Margin="0 4 0 0" ItemsSource="{Binding Controller.NotGameList}"
-								              ItemTemplate="{StaticResource AppChip}" Tag="notgame"
-								              Visibility="{Binding Path=Controller.HasNotGames, Mode=OneWay, Converter={StaticResource BoolVisConv}}">
+							<StackPanel Grid.Row="0" Grid.RowSpan="2" Grid.Column="4">
+								<ItemsControl ItemsSource="{Binding Controller.GameList}" ItemTemplate="{StaticResource AppChip}" Tag="game">
 									<ItemsControl.ItemsPanel>
 										<ItemsPanelTemplate>
 											<WrapPanel />
 										</ItemsPanelTemplate>
 									</ItemsControl.ItemsPanel>
 								</ItemsControl>
-							</Grid>
-
-							<DockPanel Margin="0 6 0 0">
-								<Button DockPanel.Dock="Right" Margin="8 0 0 0" VerticalAlignment="Top" Click="onNotAGameClicked"
-								        Visibility="{Binding Path=Controller.GameModeActive, Mode=OneWay, Converter={StaticResource BoolVisConv}}"
-								        ToolTip="This app isn't a game: switch game mode off and never switch it on for this app again.">
-									Not a game
-								</Button>
-								<TextBlock Style="{StaticResource DimText}" Text="{Binding Path=Controller.GameModeStatus, Mode=OneWay}" />
-							</DockPanel>
-
-							<Border Margin="0 8 0 0" Padding="10 8" CornerRadius="4" Background="{DynamicResource Theme.Input}"
-							        Visibility="{Binding Path=Controller.GameGpuHint, Mode=OneWay, Converter={StaticResource NotNullVisConv}}">
-								<StackPanel>
-									<TextBlock TextWrapping="Wrap" Text="{Binding Path=Controller.GameGpuHint, Mode=OneWay}" />
-									<Button HorizontalAlignment="Left" Margin="0 6 0 0" Click="onUseNvidiaClicked"
-									        Visibility="{Binding Path=Controller.CanSetGameGpuPreference, Mode=OneWay, Converter={StaticResource BoolVisConv}}"
-									        ToolTip="Same as Windows Settings > System > Display > Graphics > High performance, for this game. Takes effect when the game restarts.">
-										Use the NVIDIA GPU for this game
-									</Button>
-								</StackPanel>
-							</Border>
-						</StackPanel>
-					</GroupBox>
-				</StackPanel>
-
-				<!-- Right: everything else -->
-				<StackPanel x:Name="RightPanel" Grid.Row="0" Grid.Column="1">
-					<!-- Fans -->
-					<GroupBox Header="🌀  Fans">
-						<StackPanel>
-							<StackPanel Orientation="Horizontal" MouseUp="onFanExceptionInfoClicked" Margin="0 0 0 4"
-							            Visibility="{Binding Path=Controller.FanException, Mode=OneWay, Converter={StaticResource NotNullVisConv}}">
-								<TextBlock FontWeight="Bold" Foreground="{DynamicResource Theme.Warn}">⚠ Error applying fan profile</TextBlock>
-								<TextBlock Margin="6 0 0 0" Cursor="Hand" Foreground="{DynamicResource Theme.Link}" TextDecorations="Underline">Show details</TextBlock>
+								<Grid Margin="0 2 0 0" MaxWidth="360" HorizontalAlignment="Left" MinWidth="260">
+									<ComboBox x:Name="AddGameBox" DisplayMemberPath="Label" MaxDropDownHeight="360"
+									          DropDownOpened="onAddGameDropDownOpened" SelectionChanged="onAddGameSelected"
+									          ToolTip="Pick a running game or app to use this profile for. Apps using the GPU the most are at the top. If it's in another profile, it moves to this one." />
+									<TextBlock Margin="9 0 0 0" VerticalAlignment="Center" IsHitTestVisible="False"
+									           Foreground="{DynamicResource Theme.ForegroundDim}">+ Add a running game or app…</TextBlock>
+								</Grid>
+								<TextBlock Style="{StaticResource DimText}" Margin="0 4 0 0" Text="{Binding Path=Controller.ProfileAppsHint, Mode=OneWay}" />
 							</StackPanel>
+						</Grid>
 
-							<Grid>
-								<Grid.RowDefinitions>
-									<RowDefinition Height="Auto" />
-									<RowDefinition Height="Auto" />
-									<RowDefinition Height="Auto" />
-									<RowDefinition Height="Auto" />
-									<RowDefinition Height="Auto" />
-								</Grid.RowDefinitions>
-								<Grid.ColumnDefinitions>
-									<ColumnDefinition Width="Auto" MinWidth="150" />
-									<ColumnDefinition Width="*" />
-								</Grid.ColumnDefinitions>
+						<Grid x:Name="Columns">
+							<Grid.ColumnDefinitions>
+								<ColumnDefinition Width="*" />
+								<ColumnDefinition x:Name="RightColumn" Width="*" />
+							</Grid.ColumnDefinitions>
+							<Grid.RowDefinitions>
+								<RowDefinition Height="Auto" />
+								<RowDefinition Height="Auto" />
+							</Grid.RowDefinitions>
 
-								<WrapPanel Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="2">
-									<RadioButton Margin="0 4 22 4"
-									             IsChecked="{Binding Path=Controller.FanProfile, Converter={StaticResource EnumConv}, ConverterParameter={x:Static local:FanProfile.Quiet}}"
-									             ToolTip="Gigabyte's quiet mode. The firmware also switches on 'Aggressive thermal target' with it; AeroCtl then puts back your own thermal target choice.">
-										<StackPanel Orientation="Horizontal">
-											<TextBlock>Quiet</TextBlock>
-											<ContentControl Style="{StaticResource FactoryBadge}" />
+							<!-- Left: performance, game mode, battery -->
+							<StackPanel x:Name="LeftPanel" Grid.Row="0" Grid.Column="0">
+								<!-- Performance limits -->
+								<GroupBox Header="⚡  Performance limits">
+									<StackPanel>
+										<Grid>
+											<Grid.ColumnDefinitions>
+												<ColumnDefinition Width="Auto" />
+												<ColumnDefinition Width="*" />
+												<ColumnDefinition Width="*" />
+												<ColumnDefinition Width="*" />
+												<ColumnDefinition Width="*" />
+												<ColumnDefinition Width="Auto" />
+											</Grid.ColumnDefinitions>
+											<Grid.RowDefinitions>
+												<RowDefinition Height="Auto" />
+												<RowDefinition Height="Auto" />
+												<RowDefinition Height="Auto" />
+												<RowDefinition Height="Auto" />
+											</Grid.RowDefinitions>
+
+											<TextBlock Grid.Row="0" Grid.Column="1" Grid.ColumnSpan="2" Style="{StaticResource DimText}" Margin="2 0 0 0" HorizontalAlignment="Center"
+											           ToolTip="Caps on the CPU's top speed (through Windows' power plan; 2.2 GHz = its base speed, no turbo) and the NVIDIA GPU's clock (through its driver, only while the GPU is awake, so it never keeps it from sleeping). Less heat and noise.">
+												Max speed
+											</TextBlock>
+											<TextBlock Grid.Row="0" Grid.Column="3" Grid.ColumnSpan="2" Style="{StaticResource DimText}" Margin="6 0 0 0" HorizontalAlignment="Center"
+											           ToolTip="AeroCtl keeps the CPU and GPU at or below these temperatures by easing their speed a little at a time, and gives speed back when they cool down. Steadier than letting them hit their own limits (Intel's 100 °C, NVIDIA's 87 °C), which slow them down suddenly. While gaming with auto balance on, auto balance uses them as its targets.">
+												Max temperature
+											</TextBlock>
+											<StackPanel Grid.Row="0" Grid.Column="5" Grid.RowSpan="2" Orientation="Horizontal" Margin="12 0 0 0" VerticalAlignment="Bottom"
+											            ToolTip="Gigabyte's 'aggressive thermal target' (the firmware's Quiet fan mode turns it on): holds the CPU to about 14 W (~2 GHz), which leaves the shared cooling and power for the GPU. Helps games limited by the GPU (e.g. Path of Exile 2), hurts games limited by the CPU (e.g. Rocket League at high frame rates). Your choice is remembered and put back whenever the fan profile changes, after sleep, etc.">
+												<TextBlock Style="{StaticResource DimText}" Width="86" TextWrapping="Wrap">Aggressive thermal target</TextBlock>
+												<ContentControl Style="{StaticResource FactoryBadge}" VerticalAlignment="Bottom" />
+											</StackPanel>
+
+											<TextBlock Grid.Row="1" Grid.Column="1" Style="{StaticResource DimText}" Margin="2 0 0 2">CPU</TextBlock>
+											<TextBlock Grid.Row="1" Grid.Column="2" Style="{StaticResource DimText}" Margin="6 0 0 2">GPU</TextBlock>
+											<TextBlock Grid.Row="1" Grid.Column="3" Style="{StaticResource DimText}" Margin="6 0 0 2">CPU</TextBlock>
+											<TextBlock Grid.Row="1" Grid.Column="4" Style="{StaticResource DimText}" Margin="6 0 0 2">GPU</TextBlock>
+
+											<TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource FieldLabel}">Normally</TextBlock>
+											<ComboBox Grid.Row="2" Grid.Column="1" ItemsSource="{x:Static local:AeroController.CpuLimitChoices}"
+											          DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding Controller.CpuMaxMhzNormal}" />
+											<ComboBox Grid.Row="2" Grid.Column="2" Margin="6 1 1 1" ItemsSource="{x:Static local:AeroController.GpuLimitChoices}"
+											          DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding Controller.GpuMaxMhzNormal}" />
+											<ComboBox Grid.Row="2" Grid.Column="3" Margin="6 1 1 1" ItemsSource="{x:Static local:AeroController.CpuTempTargetChoices}"
+											          DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding Controller.CpuTempTargetNormal}"
+											          ToolTip="Keep the CPU at or below this temperature when you're not gaming. No limit = only Intel's own limit (100 °C)." />
+											<ComboBox Grid.Row="2" Grid.Column="4" Margin="6 1 1 1" ItemsSource="{x:Static local:AeroController.GpuTempTargetChoices}"
+											          DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding Controller.GpuTempTargetNormal}"
+											          ToolTip="Keep the GPU at or below this temperature when you're not gaming. No limit = only NVIDIA's own limit (87 °C)." />
+											<CheckBox Grid.Row="2" Grid.Column="5" Margin="12 0 0 0" VerticalAlignment="Center"
+											          IsChecked="{Binding Controller.NormalThermalTarget}" IsEnabled="{Binding Controller.GpuThermalTargetSupported}"
+											          ToolTip="Aggressive thermal target (CPU held to about 14 W) when you're not gaming. Ticked here = on all the time, games included, which slows down games that need CPU speed. Remembered and re-applied after fan profile changes and sleep. While gaming, the green game mode line shows whether it's actually on.">
+												On
+											</CheckBox>
+
+											<TextBlock Grid.Row="3" Grid.Column="0" Style="{StaticResource FieldLabel}">While gaming</TextBlock>
+											<ComboBox Grid.Row="3" Grid.Column="1" ItemsSource="{x:Static local:AeroController.CpuLimitChoices}" IsEnabled="{Binding Controller.FixedGamingLimits}"
+											          DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding Controller.CpuMaxMhzGaming}"
+											          ToolTip="CPU speed cap while a game runs. Set by auto balance while it's on." ToolTipService.ShowOnDisabled="True" />
+											<ComboBox Grid.Row="3" Grid.Column="2" Margin="6 1 1 1" ItemsSource="{x:Static local:AeroController.GpuLimitChoices}" IsEnabled="{Binding Controller.FixedGamingLimits}"
+											          DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding Controller.GpuMaxMhzGaming}"
+											          ToolTip="GPU clock cap while a game runs. Set by auto balance while it's on." ToolTipService.ShowOnDisabled="True" />
+											<ComboBox Grid.Row="3" Grid.Column="3" Margin="6 1 1 1" ItemsSource="{x:Static local:AeroController.CpuTempTargetChoices}"
+											          DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding Controller.CpuTempTarget}"
+											          ToolTip="Keep the CPU at or below this temperature while a game runs (auto balance's CPU target when it's on). No limit = only Intel's own limit (100 °C)." />
+											<ComboBox Grid.Row="3" Grid.Column="4" Margin="6 1 1 1" ItemsSource="{x:Static local:AeroController.GpuTempTargetChoices}"
+											          DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding Controller.GpuTempTargetGaming}"
+											          ToolTip="Keep the GPU at or below this temperature while a game runs (auto balance's GPU target when it's on). No limit = only NVIDIA's own limit (87 °C), with or without auto balance." />
+											<CheckBox Grid.Row="3" Grid.Column="5" Margin="12 0 0 0" VerticalAlignment="Center"
+											          IsChecked="{Binding Controller.GameThermalTarget}" IsEnabled="{Binding Controller.GameThermalTargetEditable}"
+											          ToolTip="Turn the aggressive thermal target on while a game runs (whatever the fan profile does). Unticked = use the 'normally' choice. With auto balance's last resort on, auto balance switches it on when the GPU gets near its limit instead."
+											          ToolTipService.ShowOnDisabled="True">
+												On
+											</CheckBox>
+										</Grid>
+
+										<CheckBox Margin="0 6 0 0" IsChecked="{Binding Controller.CpuPowerSaving}"
+										          ToolTip="Gigabyte's power plan keeps the CPU at full speed all the time when plugged in, even when it's doing nothing (about 20 W on this laptop). With this on, AeroCtl lets the CPU slow down when it isn't busy (minimum processor state 5%, balanced energy preference) and puts the plan's full-speed settings back while a game runs. Only Windows power plan settings are changed; unticking this or closing AeroCtl puts them back.">
+											Save CPU power when not gaming
+										</CheckBox>
+
+										<CheckBox Margin="0 8 0 0" IsChecked="{Binding Controller.AutoBalance}"
+										          ToolTip="While a game runs, AeroCtl shares the cooling between CPU and GPU: it runs the CPU only as fast as the game needs (less heat, and more power for the GPU), speeds it back up when the GPU starts waiting for it, and eases the GPU's clock to hold its max temperature; the slider decides how. It can also turn the thermal target on while the GPU is the bottleneck and near its limit, and off again when the game becomes CPU-limited. Replaces the fixed 'while gaming' limits above.">
+											Auto-balance CPU and GPU heat while gaming
+										</CheckBox>
+										<Grid Margin="0 2 0 0" Visibility="{Binding Path=Controller.AutoBalance, Converter={StaticResource BoolVisConv}}">
+											<Grid.ColumnDefinitions>
+												<ColumnDefinition Width="Auto" />
+												<ColumnDefinition Width="*" />
+											</Grid.ColumnDefinitions>
+											<Grid.RowDefinitions>
+												<RowDefinition Height="Auto" />
+												<RowDefinition Height="Auto" />
+												<RowDefinition Height="Auto" />
+												<RowDefinition Height="Auto" />
+											</Grid.RowDefinitions>
+
+											<TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource FieldLabel}"
+											           ToolTip="Which chip gets the cooling when it runs short. Hover over a notch on the slider to see what it does.">
+												More cooling for
+											</TextBlock>
+											<DockPanel Grid.Row="0" Grid.Column="1">
+												<TextBlock DockPanel.Dock="Left" Style="{StaticResource DimText}" VerticalAlignment="Center" Margin="0 0 8 0">CPU</TextBlock>
+												<TextBlock DockPanel.Dock="Right" Style="{StaticResource DimText}" VerticalAlignment="Center" Margin="8 0 0 0">GPU</TextBlock>
+												<Slider x:Name="BalanceSlider" Minimum="0" Maximum="100" TickFrequency="25" TickPlacement="BottomRight" IsSnapToTickEnabled="True"
+												        SmallChange="25" LargeChange="25" VerticalAlignment="Center" Value="{Binding Controller.BalancePriority}"
+												        MouseMove="onBalanceSliderMouseMove" />
+											</DockPanel>
+											<TextBlock Grid.Row="1" Grid.Column="1" Style="{StaticResource DimText}" Margin="0 0 0 2"
+											           Text="{Binding Path=Controller.BalanceStepText, Mode=OneWay}" />
+
+											<CheckBox Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2" Margin="0 4 0 0"
+											          IsChecked="{Binding Controller.AutoBalanceThermalTarget}" IsEnabled="{Binding Controller.AutoThermalTargetEditable}"
+											          ToolTipService.ShowOnDisabled="True"
+											          ToolTip="Auto balance's last resort: it turns the thermal target on (CPU held to about 14 W) only when the GPU is the bottleneck, near its limit, and the fans are already at full speed, so the cooling and power go to the GPU. It turns it off again when the GPU stops being the bottleneck (e.g. a game that needs CPU speed), or when the GPU has cooled well below its limit with the fans below full. Untick to use the 'while gaming' thermal target box above instead. Never used with the slider on 'CPU first'.">
+												<StackPanel Orientation="Horizontal">
+													<TextBlock>Aggressive thermal target as a last resort (GPU the bottleneck, fans at full)</TextBlock>
+													<ContentControl Style="{StaticResource FactoryBadge}" />
+												</StackPanel>
+											</CheckBox>
+
+											<CheckBox Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="2" Margin="0 4 0 0"
+											          IsChecked="{Binding Controller.FrameRateCpuSaver}" IsEnabled="{Binding Controller.BalanceAllowsCpuSlowing}"
+											          ToolTipService.ShowOnDisabled="True"
+											          ToolTip="For games where heat holds the GPU back and the GPU is the bottleneck (e.g. Path of Exile 2): slows the CPU further than auto balance does, as long as no CPU core is near busy, down to 1.6 GHz. The CPU and GPU share heat pipes, so the heat saved lets auto balance give the GPU a bit more clock. Where the GPU has spare capacity or isn't held back by heat (e.g. Rocket League) it does nothing. It only lowers the CPU once the game has settled, then holds; if a CPU core gets busy it gives speed back straight away and waits 10 minutes before trying lower again. It only ever adds a lower CPU limit on top of auto balance's own, so unticking it puts everything back exactly as before. Never used with the slider on 'CPU first'.">
+												Slow the CPU further when GPU heat is the limit (more cooling for the GPU)
+											</CheckBox>
+										</Grid>
+
+										<StackPanel Orientation="Horizontal" Margin="0 8 0 0"
+										            ToolTip="Moves the GPU's clock/voltage curve up by this much while a game runs, so it runs each speed at a lower voltage: less heat for the same speed, which auto balance turns into more speed. While it's on, the GPU is kept at or below its normal top speed, so it never runs faster than it was built to. Too much makes games or the display driver crash; AeroCtl watches the Windows logs for that and lowers it by itself. Start at +100 MHz and go up 25 at a time once it has been stable for a few hours of gaming.">
+											<TextBlock Style="{StaticResource FieldLabel}">GPU undervolt while gaming</TextBlock>
+											<ComboBox MinWidth="110" ItemsSource="{x:Static local:AeroController.GpuOffsetChoices}" DisplayMemberPath="Label"
+											          SelectedValuePath="Value" SelectedValue="{Binding Controller.GpuClockOffsetMhz}" />
 										</StackPanel>
-									</RadioButton>
-									<RadioButton Margin="0 4 22 4"
-									             IsChecked="{Binding Path=Controller.FanProfile, Converter={StaticResource EnumConv}, ConverterParameter={x:Static local:FanProfile.Normal}}"
-									             ToolTip="Gigabyte's standard mode. The firmware switches the thermal target off with it; AeroCtl then puts back your own choice.">
-										<StackPanel Orientation="Horizontal">
-											<TextBlock>Normal</TextBlock>
-											<ContentControl Style="{StaticResource FactoryBadge}" />
+										<TextBlock Margin="0 2 0 0" Style="{StaticResource DimText}" TextWrapping="Wrap"
+										           Text="{Binding Path=Controller.GpuOffsetStatus, Mode=OneWay}" />
+
+										<TextBlock Margin="0 6 0 0" Style="{StaticResource WarnDimText}"
+										           Text="{Binding Path=Controller.LimitStatus, Mode=OneWay}" Tag="{Binding Path=Controller.LimitError, Mode=OneWay}" />
+
+										<StackPanel Visibility="{Binding Controller.GpuConfigAvailable, Converter={StaticResource BoolVisConv}}">
+											<Separator />
+											<WrapPanel>
+												<CheckBox Margin="0 3 22 3" IsChecked="{Binding Controller.GpuAiBoost}"
+												          Visibility="{Binding Controller.GpuAiBoostSupported, Converter={StaticResource BoolVisConv}}"
+												          ToolTip="Gigabyte 'AI Boost': seems to overclock the GPU a little (more heat).">
+													<StackPanel Orientation="Horizontal">
+														<TextBlock>GPU boost / OC</TextBlock>
+														<ContentControl Style="{StaticResource FactoryBadge}" />
+													</StackPanel>
+												</CheckBox>
+												<CheckBox Margin="0 3 22 3" IsChecked="{Binding Controller.GpuPowerConfig}"
+												          Visibility="{Binding Controller.GpuPowerConfigSupported, Converter={StaticResource BoolVisConv}}"
+												          ToolTip="+10 W GPU power.">
+													<StackPanel Orientation="Horizontal">
+														<TextBlock>GPU power config</TextBlock>
+														<ContentControl Style="{StaticResource FactoryBadge}" />
+													</StackPanel>
+												</CheckBox>
+												<CheckBox Margin="0 3 22 3" IsChecked="{Binding Controller.GpuDynamicBoost}"
+												          Visibility="{Binding Controller.GpuDynamicBoostSupported, Converter={StaticResource BoolVisConv}}"
+												          ToolTip="GPU power depends on how much the CPU uses.">
+													<StackPanel Orientation="Horizontal">
+														<TextBlock>GPU dynamic boost</TextBlock>
+														<ContentControl Style="{StaticResource FactoryBadge}" />
+													</StackPanel>
+												</CheckBox>
+											</WrapPanel>
 										</StackPanel>
-									</RadioButton>
-									<RadioButton Margin="0 4 22 4"
-									             IsChecked="{Binding Path=Controller.FanProfile, Converter={StaticResource EnumConv}, ConverterParameter={x:Static local:FanProfile.Gaming}}"
-									             ToolTip="Gigabyte's gaming mode (louder fans). The firmware switches the thermal target off with it; AeroCtl then puts back your own choice.">
+									</StackPanel>
+								</GroupBox>
+
+								<!-- Auto game mode -->
+								<GroupBox Header="🎮  Auto game mode">
+									<StackPanel>
+										<CheckBox IsChecked="{Binding Controller.AutoGameMode}"
+										          ToolTip="While a game is running, use the 'while gaming' fan profile (in Fans) and the 'while gaming' settings in 'Performance limits', then switch back when the game closes. Games and apps listed in a profile always count as games.">
+											Switch to game settings automatically while a game is running
+										</CheckBox>
+
+										<Grid Margin="0 4 0 0">
+											<Grid.RowDefinitions>
+												<RowDefinition Height="Auto" />
+												<RowDefinition Height="Auto" />
+											</Grid.RowDefinitions>
+											<Grid.ColumnDefinitions>
+												<ColumnDefinition Width="Auto" />
+												<ColumnDefinition Width="*" />
+											</Grid.ColumnDefinitions>
+
+											<CheckBox Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="2"
+											          IsChecked="{Binding Controller.GameDetectByGpu}"
+											          ToolTip="Counts the app in front as a game when it's using the GPU's 3D engine heavily. Browsers, video players, launchers and the like are ignored.">
+												Detect games automatically from GPU use
+											</CheckBox>
+
+											<TextBlock Grid.Row="1" Grid.Column="0" Style="{StaticResource FieldLabel}" VerticalAlignment="Top" Margin="0 7 10 3"
+											           Visibility="{Binding Path=Controller.HasNotGames, Mode=OneWay, Converter={StaticResource BoolVisConv}}"
+											           ToolTip="Apps you said aren't games. Game mode never switches on for them.">
+												Not games
+											</TextBlock>
+											<ItemsControl Grid.Row="1" Grid.Column="1" Margin="0 4 0 0" ItemsSource="{Binding Controller.NotGameList}"
+											              ItemTemplate="{StaticResource AppChip}" Tag="notgame"
+											              Visibility="{Binding Path=Controller.HasNotGames, Mode=OneWay, Converter={StaticResource BoolVisConv}}">
+												<ItemsControl.ItemsPanel>
+													<ItemsPanelTemplate>
+														<WrapPanel />
+													</ItemsPanelTemplate>
+												</ItemsControl.ItemsPanel>
+											</ItemsControl>
+										</Grid>
+
+										<DockPanel Margin="0 6 0 0">
+											<Button DockPanel.Dock="Right" Margin="8 0 0 0" VerticalAlignment="Top" Click="onNotAGameClicked"
+											        Visibility="{Binding Path=Controller.GameModeActive, Mode=OneWay, Converter={StaticResource BoolVisConv}}"
+											        ToolTip="This app isn't a game: switch game mode off and never switch it on for this app again.">
+												Not a game
+											</Button>
+											<TextBlock Style="{StaticResource DimText}" Text="{Binding Path=Controller.GameModeStatus, Mode=OneWay}" />
+										</DockPanel>
+
+										<Border Margin="0 8 0 0" Padding="10 8" CornerRadius="4" Background="{DynamicResource Theme.Input}"
+										        Visibility="{Binding Path=Controller.GameGpuHint, Mode=OneWay, Converter={StaticResource NotNullVisConv}}">
+											<StackPanel>
+												<TextBlock TextWrapping="Wrap" Text="{Binding Path=Controller.GameGpuHint, Mode=OneWay}" />
+												<Button HorizontalAlignment="Left" Margin="0 6 0 0" Click="onUseNvidiaClicked"
+												        Visibility="{Binding Path=Controller.CanSetGameGpuPreference, Mode=OneWay, Converter={StaticResource BoolVisConv}}"
+												        ToolTip="Same as Windows Settings > System > Display > Graphics > High performance, for this game. Takes effect when the game restarts.">
+													Use the NVIDIA GPU for this game
+												</Button>
+											</StackPanel>
+										</Border>
+									</StackPanel>
+								</GroupBox>
+
+								<!-- Battery -->
+								<GroupBox Header="🔋  Battery">
+									<StackPanel>
+										<TextBlock TextWrapping="Wrap">
+											<Run Text="{Binding Path=Controller.BatteryState, Mode=OneWay, Converter={StaticResource BattConv}}" /><Run Text=" · " /><Run Text="{Binding Path=Controller.BatteryString, Mode=OneWay}" />
+										</TextBlock>
+										<TextBlock Style="{StaticResource DimText}" Margin="0 2 0 0">
+											<Run Text="Cycles: " /><Run Text="{Binding Path=Controller.BatteryCycles, Mode=OneWay}" /><Run Text=" · Health: " /><Run Text="{Binding Path=Controller.BatteryHealth, Mode=OneWay}" />
+										</TextBlock>
+
+										<Separator />
+
+										<WrapPanel>
+											<CheckBox Margin="0 3 22 3" IsChecked="{Binding Path=Controller.ChargeStopEnabled}"
+											          ToolTip="Tells the battery controller to stop charging at the percentage below (kinder to the battery when you're mostly plugged in).">
+												<StackPanel Orientation="Horizontal">
+													<TextBlock>Stop charging at</TextBlock>
+													<ContentControl Style="{StaticResource FactoryBadge}" />
+												</StackPanel>
+											</CheckBox>
+											<CheckBox Margin="0 3 22 3" IsChecked="{Binding Path=Controller.SmartCharge}"
+											          ToolTip="Gigabyte's 'Smart Charge'. What exactly it does isn't documented.">
+												<StackPanel Orientation="Horizontal">
+													<TextBlock>Smart Charge</TextBlock>
+													<ContentControl Style="{StaticResource FactoryBadge}" />
+												</StackPanel>
+											</CheckBox>
+										</WrapPanel>
+
+										<DockPanel IsEnabled="{Binding Path=Controller.ChargeStopEnabled}">
+											<TextBlock DockPanel.Dock="Right" Width="38" TextAlignment="Right" VerticalAlignment="Center">
+												<Run Text="{Binding Path=Controller.ChargeStop, Mode=OneWay}" /><Run Text="%" />
+											</TextBlock>
+											<Slider Minimum="1" Maximum="100" IsSnapToTickEnabled="True" VerticalAlignment="Center"
+											        Value="{Binding Path=Controller.ChargeStop}" />
+										</DockPanel>
+									</StackPanel>
+								</GroupBox>
+							</StackPanel>
+
+							<!-- Right: fans, keyboard, display -->
+							<StackPanel x:Name="RightPanel" Grid.Row="0" Grid.Column="1">
+								<!-- Fans -->
+								<GroupBox>
+									<GroupBox.Header>
 										<StackPanel Orientation="Horizontal">
-											<TextBlock>Gaming</TextBlock>
-											<ContentControl Style="{StaticResource FactoryBadge}" />
+											<!-- A fan: four blades in a round frame -->
+											<Viewbox Width="15" Height="15" Margin="0 0 8 0" VerticalAlignment="Center">
+												<Canvas Width="16" Height="16">
+													<Ellipse Canvas.Left="0.6" Canvas.Top="0.6" Width="14.8" Height="14.8" Stroke="{DynamicResource Theme.Foreground}" StrokeThickness="1.2" />
+													<Path Fill="{DynamicResource Theme.Foreground}">
+														<Path.Data>
+															<GeometryGroup FillRule="Nonzero">
+																<PathGeometry Figures="M8,8 C7.1,6.6 6.8,3.6 8.6,2.8 C10.2,2.1 11.3,3.8 10.2,5.4 C9.6,6.3 8.8,7.2 8,8 Z" />
+																<PathGeometry Figures="M8,8 C7.1,6.6 6.8,3.6 8.6,2.8 C10.2,2.1 11.3,3.8 10.2,5.4 C9.6,6.3 8.8,7.2 8,8 Z">
+																	<PathGeometry.Transform>
+																		<RotateTransform Angle="90" CenterX="8" CenterY="8" />
+																	</PathGeometry.Transform>
+																</PathGeometry>
+																<PathGeometry Figures="M8,8 C7.1,6.6 6.8,3.6 8.6,2.8 C10.2,2.1 11.3,3.8 10.2,5.4 C9.6,6.3 8.8,7.2 8,8 Z">
+																	<PathGeometry.Transform>
+																		<RotateTransform Angle="180" CenterX="8" CenterY="8" />
+																	</PathGeometry.Transform>
+																</PathGeometry>
+																<PathGeometry Figures="M8,8 C7.1,6.6 6.8,3.6 8.6,2.8 C10.2,2.1 11.3,3.8 10.2,5.4 C9.6,6.3 8.8,7.2 8,8 Z">
+																	<PathGeometry.Transform>
+																		<RotateTransform Angle="270" CenterX="8" CenterY="8" />
+																	</PathGeometry.Transform>
+																</PathGeometry>
+																<EllipseGeometry Center="8,8" RadiusX="1.7" RadiusY="1.7" />
+															</GeometryGroup>
+														</Path.Data>
+													</Path>
+												</Canvas>
+											</Viewbox>
+											<TextBlock Text="Fans" VerticalAlignment="Center" />
 										</StackPanel>
-									</RadioButton>
-								</WrapPanel>
+									</GroupBox.Header>
+									<StackPanel>
+										<StackPanel Orientation="Horizontal" MouseUp="onFanExceptionInfoClicked" Margin="0 0 0 4"
+										            Visibility="{Binding Path=Controller.FanException, Mode=OneWay, Converter={StaticResource NotNullVisConv}}">
+											<TextBlock FontWeight="Bold" Foreground="{DynamicResource Theme.Warn}">⚠ Error applying fan profile</TextBlock>
+											<TextBlock Margin="6 0 0 0" Cursor="Hand" Foreground="{DynamicResource Theme.Link}" TextDecorations="Underline">Show details</TextBlock>
+										</StackPanel>
 
-								<RadioButton Grid.Row="1" Grid.Column="0" Name="FanProfileFixed"
-								             IsChecked="{Binding Path=Controller.FanProfile, Converter={StaticResource EnumConv}, ConverterParameter={x:Static local:FanProfile.Fixed}}"
-								             ToolTip="The fans run at one fixed speed, set with the slider.">
-									<StackPanel Orientation="Horizontal">
-										<TextBlock>Fixed speed</TextBlock>
-										<ContentControl Style="{StaticResource FactoryBadge}" />
+										<Grid>
+											<Grid.ColumnDefinitions>
+												<ColumnDefinition Width="Auto" MinWidth="130" />
+												<ColumnDefinition Width="*" />
+											</Grid.ColumnDefinitions>
+											<Grid.RowDefinitions>
+												<RowDefinition Height="Auto" />
+												<RowDefinition Height="Auto" />
+												<RowDefinition Height="Auto" />
+												<RowDefinition Height="Auto" />
+												<RowDefinition Height="Auto" />
+												<RowDefinition Height="Auto" />
+											</Grid.RowDefinitions>
+
+										<TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource FieldLabel}"
+										           ToolTip="Fan profile when no game is running. Quiet, Normal and Gaming are Gigabyte's own modes; Quiet also turns on the aggressive thermal target, after which AeroCtl puts back your own choice.">
+											Normally
+										</TextBlock>
+										<ComboBox Grid.Row="0" Grid.Column="1" HorizontalAlignment="Left" MinWidth="250"
+										          ItemsSource="{x:Static local:AeroController.FanProfileChoices}" ItemTemplate="{StaticResource FanProfileItem}"
+										          SelectedValue="{Binding Controller.FanProfile}" SelectedValuePath="Value" />
+										<StackPanel Grid.Row="1" Grid.Column="1" Margin="0 0 0 6">
+											<DockPanel Margin="0 2 0 0" Visibility="{Binding Path=Controller.FanNormalFixed, Converter={StaticResource BoolVisConv}}"
+											           ToolTip="The fans run at this one speed.">
+												<TextBlock DockPanel.Dock="Left" Style="{StaticResource DimText}" VerticalAlignment="Center" Margin="0 0 8 0">Speed</TextBlock>
+												<TextBlock DockPanel.Dock="Right" Width="38" TextAlignment="Right" VerticalAlignment="Center"
+												           Text="{Binding Path=Controller.FixedFanSpeed, Mode=OneWay, StringFormat=P0}" />
+												<Slider Minimum="0" Maximum="1" SmallChange="0.05" LargeChange="0.25" TickPlacement="BottomRight" TickFrequency="0.25"
+												        VerticalAlignment="Center" Value="{Binding Path=Controller.FixedFanSpeed}" />
+											</DockPanel>
+											<DockPanel Margin="0 2 0 0" Visibility="{Binding Path=Controller.FanNormalAuto, Converter={StaticResource BoolVisConv}}"
+											           ToolTip="Shifts Gigabyte's automatic fan mode quieter (left) or stronger (right).">
+												<TextBlock DockPanel.Dock="Left" Style="{StaticResource DimText}" VerticalAlignment="Center" Margin="0 0 8 0">Adjust</TextBlock>
+												<TextBlock DockPanel.Dock="Right" Width="38" TextAlignment="Right" VerticalAlignment="Center"
+												           Text="{Binding Path=Controller.AutoFanAdjust, Mode=OneWay, StringFormat=P0}" />
+												<Slider Minimum="0" Maximum="1" SmallChange="0.05" LargeChange="0.25" TickPlacement="BottomRight" TickFrequency="0.25"
+												        VerticalAlignment="Center" Value="{Binding Path=Controller.AutoFanAdjust}" />
+											</DockPanel>
+											<StackPanel Orientation="Horizontal" Margin="0 2 0 0" Visibility="{Binding Path=Controller.FanNormalHardware, Converter={StaticResource BoolVisConv}}"
+											            ToolTip="A rather limited fan curve stored in the laptop's firmware: exactly 15 steps, no smoothing between them. Custom (software) is more flexible.">
+												<TextBlock Style="{StaticResource DimText}" VerticalAlignment="Center" Margin="0 0 6 0">Firmware curve:</TextBlock>
+												<Button Click="onEditHwCurveClicked">Edit curve</Button>
+											</StackPanel>
+											<StackPanel Orientation="Horizontal" Margin="0 2 0 0" Visibility="{Binding Path=Controller.FanNormalSoftware, Converter={StaticResource BoolVisConv}}"
+											            ToolTip="AeroCtl's own fan curve for when you're not gaming: smooth, ignores short spikes, and goes to full speed before the CPU or GPU throttles. Only works while AeroCtl is running.">
+												<TextBlock Style="{StaticResource DimText}" VerticalAlignment="Center" Margin="0 0 6 0">Curve:</TextBlock>
+												<Button Click="onEditSwCurveClicked">Edit curve</Button>
+												<Button Click="onEditSwConfigClicked" Margin="6 1 1 1">Settings</Button>
+												<Button Click="onQuietPresetClicked" Margin="6 1 1 1"
+												        ToolTip="Fans off until the CPU or GPU passes about 55 °C, then a slow, gentle ramp.">
+													Quiet preset (fans off)
+												</Button>
+											</StackPanel>
+										</StackPanel>
+
+										<TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource FieldLabel}"
+										           ToolTip="Fan profile while a game runs (with auto game mode on).">
+											While gaming
+										</TextBlock>
+										<ComboBox Grid.Row="2" Grid.Column="1" HorizontalAlignment="Left" MinWidth="250"
+										          ItemsSource="{x:Static local:AeroController.FanProfileChoices}" ItemTemplate="{StaticResource FanProfileItem}"
+										          SelectedValue="{Binding Controller.GameFanProfile}" SelectedValuePath="Value" />
+										<StackPanel Grid.Row="3" Grid.Column="1" Margin="0 0 0 6">
+											<DockPanel Margin="0 2 0 0" Visibility="{Binding Path=Controller.FanGameFixed, Converter={StaticResource BoolVisConv}}"
+											           ToolTip="The fans run at this one speed.">
+												<TextBlock DockPanel.Dock="Left" Style="{StaticResource DimText}" VerticalAlignment="Center" Margin="0 0 8 0">Speed</TextBlock>
+												<TextBlock DockPanel.Dock="Right" Width="38" TextAlignment="Right" VerticalAlignment="Center"
+												           Text="{Binding Path=Controller.FixedFanSpeed, Mode=OneWay, StringFormat=P0}" />
+												<Slider Minimum="0" Maximum="1" SmallChange="0.05" LargeChange="0.25" TickPlacement="BottomRight" TickFrequency="0.25"
+												        VerticalAlignment="Center" Value="{Binding Path=Controller.FixedFanSpeed}" />
+											</DockPanel>
+											<DockPanel Margin="0 2 0 0" Visibility="{Binding Path=Controller.FanGameAuto, Converter={StaticResource BoolVisConv}}"
+											           ToolTip="Shifts Gigabyte's automatic fan mode quieter (left) or stronger (right).">
+												<TextBlock DockPanel.Dock="Left" Style="{StaticResource DimText}" VerticalAlignment="Center" Margin="0 0 8 0">Adjust</TextBlock>
+												<TextBlock DockPanel.Dock="Right" Width="38" TextAlignment="Right" VerticalAlignment="Center"
+												           Text="{Binding Path=Controller.AutoFanAdjust, Mode=OneWay, StringFormat=P0}" />
+												<Slider Minimum="0" Maximum="1" SmallChange="0.05" LargeChange="0.25" TickPlacement="BottomRight" TickFrequency="0.25"
+												        VerticalAlignment="Center" Value="{Binding Path=Controller.AutoFanAdjust}" />
+											</DockPanel>
+											<StackPanel Orientation="Horizontal" Margin="0 2 0 0" Visibility="{Binding Path=Controller.FanGameHardware, Converter={StaticResource BoolVisConv}}"
+											            ToolTip="A rather limited fan curve stored in the laptop's firmware: exactly 15 steps, no smoothing between them. Custom (software) is more flexible.">
+												<TextBlock Style="{StaticResource DimText}" VerticalAlignment="Center" Margin="0 0 6 0">Firmware curve:</TextBlock>
+												<Button Click="onEditHwCurveClicked">Edit curve</Button>
+											</StackPanel>
+											<StackPanel Orientation="Horizontal" Margin="0 2 0 0" Visibility="{Binding Path=Controller.FanGameSoftware, Converter={StaticResource BoolVisConv}}"
+											            ToolTip="The software fan's curve for gaming (the one under 'Normally' is for the rest of the time).">
+												<TextBlock Style="{StaticResource DimText}" VerticalAlignment="Center" Margin="0 0 6 0">Gaming curve:</TextBlock>
+												<Button Click="onEditGameCurveClicked">Edit curve</Button>
+												<Button Click="onEditGameConfigClicked" Margin="6 1 1 1">Settings</Button>
+												<Button Margin="6 1 1 1" Click="onAntiThrottleGameClicked"
+												        ToolTip="A curve tuned against throttling: ramps up early, reacts to how fast the temperature is rising, and goes to full speed before the CPU or GPU hits its limit.">
+													Anti-throttle preset
+												</Button>
+											</StackPanel>
+										</StackPanel>
+
+										<TextBlock Grid.Row="4" Grid.Column="0" Style="{StaticResource FieldLabel}"
+										           ToolTip="The fan Fn key swaps 'Normally' with this one.">
+											Fn fan key switches to
+										</TextBlock>
+										<ComboBox Grid.Row="4" Grid.Column="1" HorizontalAlignment="Left" MinWidth="250"
+										          ItemsSource="{x:Static local:AeroController.FanProfileChoices}" ItemTemplate="{StaticResource FanProfileItem}"
+										          SelectedValue="{Binding Controller.FanProfileAlt}" SelectedValuePath="Value" />
+										<StackPanel Grid.Row="5" Grid.Column="1" Margin="0 0 0 6">
+											<DockPanel Margin="0 2 0 0" Visibility="{Binding Path=Controller.FanAltFixed, Converter={StaticResource BoolVisConv}}"
+											           ToolTip="The fans run at this one speed.">
+												<TextBlock DockPanel.Dock="Left" Style="{StaticResource DimText}" VerticalAlignment="Center" Margin="0 0 8 0">Speed</TextBlock>
+												<TextBlock DockPanel.Dock="Right" Width="38" TextAlignment="Right" VerticalAlignment="Center"
+												           Text="{Binding Path=Controller.FixedFanSpeed, Mode=OneWay, StringFormat=P0}" />
+												<Slider Minimum="0" Maximum="1" SmallChange="0.05" LargeChange="0.25" TickPlacement="BottomRight" TickFrequency="0.25"
+												        VerticalAlignment="Center" Value="{Binding Path=Controller.FixedFanSpeed}" />
+											</DockPanel>
+											<DockPanel Margin="0 2 0 0" Visibility="{Binding Path=Controller.FanAltAuto, Converter={StaticResource BoolVisConv}}"
+											           ToolTip="Shifts Gigabyte's automatic fan mode quieter (left) or stronger (right).">
+												<TextBlock DockPanel.Dock="Left" Style="{StaticResource DimText}" VerticalAlignment="Center" Margin="0 0 8 0">Adjust</TextBlock>
+												<TextBlock DockPanel.Dock="Right" Width="38" TextAlignment="Right" VerticalAlignment="Center"
+												           Text="{Binding Path=Controller.AutoFanAdjust, Mode=OneWay, StringFormat=P0}" />
+												<Slider Minimum="0" Maximum="1" SmallChange="0.05" LargeChange="0.25" TickPlacement="BottomRight" TickFrequency="0.25"
+												        VerticalAlignment="Center" Value="{Binding Path=Controller.AutoFanAdjust}" />
+											</DockPanel>
+											<StackPanel Orientation="Horizontal" Margin="0 2 0 0" Visibility="{Binding Path=Controller.FanAltHardware, Converter={StaticResource BoolVisConv}}"
+											            ToolTip="A rather limited fan curve stored in the laptop's firmware: exactly 15 steps, no smoothing between them. Custom (software) is more flexible.">
+												<TextBlock Style="{StaticResource DimText}" VerticalAlignment="Center" Margin="0 0 6 0">Firmware curve:</TextBlock>
+												<Button Click="onEditHwCurveClicked">Edit curve</Button>
+											</StackPanel>
+											<StackPanel Orientation="Horizontal" Margin="0 2 0 0" Visibility="{Binding Path=Controller.FanAltSoftware, Converter={StaticResource BoolVisConv}}"
+											            ToolTip="AeroCtl's own fan curve for when you're not gaming: smooth, ignores short spikes, and goes to full speed before the CPU or GPU throttles. Only works while AeroCtl is running.">
+												<TextBlock Style="{StaticResource DimText}" VerticalAlignment="Center" Margin="0 0 6 0">Curve:</TextBlock>
+												<Button Click="onEditSwCurveClicked">Edit curve</Button>
+												<Button Click="onEditSwConfigClicked" Margin="6 1 1 1">Settings</Button>
+												<Button Click="onQuietPresetClicked" Margin="6 1 1 1"
+												        ToolTip="Fans off until the CPU or GPU passes about 55 °C, then a slow, gentle ramp.">
+													Quiet preset (fans off)
+												</Button>
+											</StackPanel>
+										</StackPanel>
+										</Grid>
 									</StackPanel>
-								</RadioButton>
-								<DockPanel Grid.Row="1" Grid.Column="1" IsEnabled="{Binding ElementName=FanProfileFixed, Path=IsChecked}">
-									<TextBlock DockPanel.Dock="Right" Width="38" TextAlignment="Right" VerticalAlignment="Center"
-									           Text="{Binding Path=Controller.FixedFanSpeed, Mode=OneWay, StringFormat=P0}" />
-									<Slider Minimum="0" Maximum="1" SmallChange="0.05" LargeChange="0.25" TickPlacement="BottomRight" TickFrequency="0.25"
-									        VerticalAlignment="Center" Value="{Binding Path=Controller.FixedFanSpeed}" />
-								</DockPanel>
+								</GroupBox>
 
-								<RadioButton Grid.Row="2" Grid.Column="0" Name="FanProfileAuto"
-								             IsChecked="{Binding Path=Controller.FanProfile, Converter={StaticResource EnumConv}, ConverterParameter={x:Static local:FanProfile.Auto}}"
-								             ToolTip="Gigabyte's automatic fan mode; the slider shifts it quieter or stronger.">
-									<StackPanel Orientation="Horizontal">
-										<TextBlock>Auto</TextBlock>
-										<ContentControl Style="{StaticResource FactoryBadge}" />
+								<!-- Keyboard lighting -->
+								<GroupBox Header="⌨  Keyboard lighting" Visibility="{Binding Path=Controller.RgbControlAvailable, Mode=OneWay, Converter={StaticResource BoolVisConv}}">
+									<StackPanel>
+										<Grid>
+											<Grid.ColumnDefinitions>
+												<ColumnDefinition Width="Auto" MinWidth="90" />
+												<ColumnDefinition Width="*" />
+											</Grid.ColumnDefinitions>
+											<Grid.RowDefinitions>
+												<RowDefinition Height="Auto" />
+												<RowDefinition Height="Auto" />
+												<RowDefinition Height="Auto" />
+												<RowDefinition Height="Auto" />
+												<RowDefinition Height="Auto" />
+											</Grid.RowDefinitions>
+
+											<TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource FieldLabel}">Effect</TextBlock>
+											<ComboBox Grid.Row="0" Grid.Column="1" ItemsSource="{x:Static local:AeroController.KeyboardEffectChoices}"
+											          ItemTemplate="{StaticResource KeyboardEffectItem}" MaxDropDownHeight="420"
+											          SelectedValuePath="Id" SelectedValue="{Binding Controller.KeyboardEffect}" />
+
+											<TextBlock Grid.Row="1" Grid.Column="0" Style="{StaticResource FieldLabel}"
+											           Visibility="{Binding Path=Controller.KeyboardChoice.UsesPresetColor, Converter={StaticResource BoolVisConv}}">Colour</TextBlock>
+											<ComboBox Grid.Row="1" Grid.Column="1" HorizontalAlignment="Left" MinWidth="140"
+											          Visibility="{Binding Path=Controller.KeyboardChoice.UsesPresetColor, Converter={StaticResource BoolVisConv}}"
+											          ItemsSource="{x:Static local:AeroController.KeyboardPresetColors}" DisplayMemberPath="Label"
+											          SelectedValuePath="Value" SelectedValue="{Binding Controller.KeyboardPresetColor}" />
+
+											<TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource FieldLabel}"
+											           Visibility="{Binding Path=Controller.KeyboardChoice.HasColor1, Converter={StaticResource BoolVisConv}}">Colours</TextBlock>
+											<StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal"
+											            Visibility="{Binding Path=Controller.KeyboardChoice.HasColor1, Converter={StaticResource BoolVisConv}}">
+												<Button Click="onKeyboardColor1Clicked" Padding="4" ToolTip="Pick a colour">
+													<Border Width="44" Height="14" CornerRadius="2" Background="{Binding Path=Controller.KeyboardColor1Brush, Mode=OneWay}" />
+												</Button>
+												<Button Click="onKeyboardColor2Clicked" Padding="4" Margin="6 1 1 1" ToolTip="Pick the second colour"
+												        Visibility="{Binding Path=Controller.KeyboardChoice.HasColor2, Converter={StaticResource BoolVisConv}}">
+													<Border Width="44" Height="14" CornerRadius="2" Background="{Binding Path=Controller.KeyboardColor2Brush, Mode=OneWay}" />
+												</Button>
+											</StackPanel>
+
+											<TextBlock Grid.Row="3" Grid.Column="0" Style="{StaticResource FieldLabel}"
+											           Visibility="{Binding Path=Controller.KeyboardChoice.UsesSpeed, Converter={StaticResource BoolVisConv}}">Speed</TextBlock>
+											<DockPanel Grid.Row="3" Grid.Column="1"
+											           Visibility="{Binding Path=Controller.KeyboardChoice.UsesSpeed, Converter={StaticResource BoolVisConv}}">
+												<TextBlock DockPanel.Dock="Right" Width="30" TextAlignment="Right" VerticalAlignment="Center"
+												           Text="{Binding Path=Controller.KeyboardSpeed, Mode=OneWay}" />
+												<Slider Minimum="1" Maximum="10" IsSnapToTickEnabled="True" TickFrequency="1" VerticalAlignment="Center"
+												        Value="{Binding Path=Controller.KeyboardSpeed}" />
+											</DockPanel>
+
+											<TextBlock Grid.Row="4" Grid.Column="0" Style="{StaticResource FieldLabel}"
+											           Visibility="{Binding Path=Controller.KeyboardChoice.UsesDirection, Converter={StaticResource BoolVisConv}}">Direction</TextBlock>
+											<ComboBox Grid.Row="4" Grid.Column="1" HorizontalAlignment="Left" MinWidth="140"
+											          Visibility="{Binding Path=Controller.KeyboardChoice.UsesDirection, Converter={StaticResource BoolVisConv}}"
+											          ItemsSource="{x:Static local:AeroController.KeyboardDirections}" DisplayMemberPath="Label"
+											          SelectedValuePath="Value" SelectedValue="{Binding Controller.KeyboardDirection}" />
+										</Grid>
+
+										<StackPanel Orientation="Horizontal" Margin="0 4 0 0"
+										            Visibility="{Binding Path=Controller.KeyboardChoice.IsCustom, Converter={StaticResource BoolVisConv}}">
+											<CheckBox IsChecked="{Binding Controller.KeyboardHighlightGameKeys}" VerticalAlignment="Center"
+											          ToolTip="While game mode is on, light up W A S D and the arrow keys in their own colour.">
+												Highlight WASD and arrows while gaming
+											</CheckBox>
+											<Button Click="onKeyboardGameKeysColorClicked" Padding="4" Margin="8 1 1 1" ToolTip="Pick the highlight colour">
+												<Border Width="30" Height="12" CornerRadius="2" Background="{Binding Path=Controller.KeyboardGameKeysBrush, Mode=OneWay}" />
+											</Button>
+										</StackPanel>
+
+										<TextBlock Margin="0 6 0 0" Style="{StaticResource DimText}">
+											Brightness: Fn + Space. Effects marked G run on the keyboard itself; the others are drawn key by key by AeroCtl.
+										</TextBlock>
+										<TextBlock Margin="0 4 0 0" TextWrapping="Wrap" Foreground="{DynamicResource Theme.Warn}"
+										           Text="{Binding Path=Controller.KeyboardStatus, Mode=OneWay}"
+										           Visibility="{Binding Path=Controller.KeyboardStatus, Mode=OneWay, Converter={StaticResource NotNullVisConv}}" />
 									</StackPanel>
-								</RadioButton>
-								<DockPanel Grid.Row="2" Grid.Column="1" IsEnabled="{Binding ElementName=FanProfileAuto, Path=IsChecked}">
-									<TextBlock DockPanel.Dock="Right" Width="38" TextAlignment="Right" VerticalAlignment="Center"
-									           Text="{Binding Path=Controller.AutoFanAdjust, Mode=OneWay, StringFormat=P0}" />
-									<Slider Minimum="0" Maximum="1" SmallChange="0.05" LargeChange="0.25" TickPlacement="BottomRight" TickFrequency="0.25"
-									        VerticalAlignment="Center" Value="{Binding Path=Controller.AutoFanAdjust}" />
-								</DockPanel>
+								</GroupBox>
 
-								<RadioButton Grid.Row="3" Grid.Column="0" Name="FanProfileCustom"
-								             IsChecked="{Binding Path=Controller.FanProfile, Converter={StaticResource EnumConv}, ConverterParameter={x:Static local:FanProfile.Custom}}"
-								             ToolTip="A rather limited fan curve stored in the laptop's firmware: exactly 15 steps, no smoothing between them. The software curve below is more flexible.">
-									<StackPanel Orientation="Horizontal">
-										<TextBlock>Custom (hardware)</TextBlock>
-										<ContentControl Style="{StaticResource FactoryBadge}" />
+								<!-- Display -->
+								<GroupBox Header="🖥  Display">
+									<StackPanel>
+										<DockPanel>
+											<TextBlock DockPanel.Dock="Left" Style="{StaticResource FieldLabel}" Width="120">Brightness</TextBlock>
+											<TextBlock DockPanel.Dock="Right" Width="38" TextAlignment="Right" VerticalAlignment="Center">
+												<Run Text="{Binding Path=Controller.DisplayBrightness, Mode=OneWay}" /><Run Text="%" />
+											</TextBlock>
+											<Slider Minimum="0" Maximum="100" IsSnapToTickEnabled="True" VerticalAlignment="Center"
+											        Value="{Binding Path=Controller.DisplayBrightness}" />
+										</DockPanel>
+
+										<Grid Margin="0 4 0 0">
+											<Grid.ColumnDefinitions>
+												<ColumnDefinition Width="Auto" />
+												<ColumnDefinition Width="110" />
+											</Grid.ColumnDefinitions>
+											<Grid.RowDefinitions>
+												<RowDefinition Height="Auto" />
+												<RowDefinition Height="Auto" />
+												<RowDefinition Height="Auto" />
+											</Grid.RowDefinitions>
+
+											<TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource FieldLabel}">Refresh rate now</TextBlock>
+											<ComboBox Grid.Row="0" Grid.Column="1" ItemsSource="{Binding Path=Controller.DisplayFrequencies}"
+											          SelectedItem="{Binding Path=Controller.DisplayFrequency}" ItemTemplate="{StaticResource FrequencyItem}"
+											          IsEnabled="{Binding Path=Controller.DisplayAvailable}" />
+
+											<TextBlock Grid.Row="1" Grid.Column="0" Style="{StaticResource FieldLabel}">Switch to on battery</TextBlock>
+											<ComboBox Grid.Row="1" Grid.Column="1" ItemsSource="{Binding Path=Controller.DisplayFrequencyChoices}"
+											          SelectedItem="{Binding Path=Controller.DisplayFrequencyDc}" ItemTemplate="{StaticResource FrequencyItem}"
+											          IsEnabled="{Binding Path=Controller.DisplayAvailable}" />
+
+											<TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource FieldLabel}">Switch to when plugged in</TextBlock>
+											<ComboBox Grid.Row="2" Grid.Column="1" ItemsSource="{Binding Path=Controller.DisplayFrequencyChoices}"
+											          SelectedItem="{Binding Path=Controller.DisplayFrequencyAc}" ItemTemplate="{StaticResource FrequencyItem}"
+											          IsEnabled="{Binding Path=Controller.DisplayAvailable}" />
+										</Grid>
+
+										<CheckBox Margin="0 6 0 0" IsChecked="{Binding Controller.AutoStaticControl}"
+										          ToolTip="For OLED screens: dims the screen when you're away (to 70% after 5 minutes, more after 10) to help prevent burn-in. Paused while a game is running.">
+											Dim the screen when idle (OLED burn-in protection)
+										</CheckBox>
 									</StackPanel>
-								</RadioButton>
-								<StackPanel Grid.Row="3" Grid.Column="1" Orientation="Horizontal"
-								            IsEnabled="{Binding ElementName=FanProfileCustom, Path=IsChecked}">
-									<Button Click="onEditHwCurveClicked">Edit curve</Button>
-								</StackPanel>
+								</GroupBox>
 
-								<RadioButton Grid.Row="4" Grid.Column="0" Name="FanProfileSoftware"
-								             IsChecked="{Binding Path=Controller.FanProfile, Converter={StaticResource EnumConv}, ConverterParameter={x:Static local:FanProfile.Software}}"
-								             ToolTip="AeroCtl's own fan curve for when you're not gaming (games use the gaming curve above): smooth, ignores short spikes, and goes to full speed before the CPU or GPU throttles. Only works while AeroCtl is running.">
-									Custom (software)
-								</RadioButton>
-								<StackPanel Grid.Row="4" Grid.Column="1" Orientation="Horizontal">
-									<Button Click="onEditSwCurveClicked">Edit curve</Button>
-									<Button Click="onEditSwConfigClicked" Margin="6 1 1 1">Settings</Button>
-									<Button Click="onQuietPresetClicked" Margin="6 1 1 1"
-									        ToolTip="Fans off until the CPU or GPU passes about 55 °C, then a slow, gentle ramp. Switches the normal fan profile to 'Custom (software)'.">
-										Quiet preset (fans off)
-									</Button>
-								</StackPanel>
-							</Grid>
-
-							<Separator />
-
-							<StackPanel Orientation="Horizontal" ToolTip="The fan Fn key switches between the profile above and this one.">
-								<TextBlock Style="{StaticResource FieldLabel}">Fn fan key switches to</TextBlock>
-								<ComboBox MinWidth="170" ItemsSource="{Binding Source={local:Enumeration {x:Type local:FanProfile}}}"
-								          ItemTemplate="{StaticResource FanProfileItem}"
-								          SelectedValue="{Binding Controller.FanProfileAlt}" SelectedValuePath="Value" />
 							</StackPanel>
-						</StackPanel>
-					</GroupBox>
+						</Grid>
+					</StackPanel>
+				</Border>
 
-					<!-- Keyboard lighting -->
-					<GroupBox Header="⌨  Keyboard lighting" Visibility="{Binding Path=Controller.RgbControlAvailable, Mode=OneWay, Converter={StaticResource BoolVisConv}}">
-						<StackPanel>
-							<Grid>
-								<Grid.ColumnDefinitions>
-									<ColumnDefinition Width="Auto" MinWidth="90" />
-									<ColumnDefinition Width="*" />
-								</Grid.ColumnDefinitions>
-								<Grid.RowDefinitions>
-									<RowDefinition Height="Auto" />
-									<RowDefinition Height="Auto" />
-									<RowDefinition Height="Auto" />
-									<RowDefinition Height="Auto" />
-									<RowDefinition Height="Auto" />
-								</Grid.RowDefinitions>
-
-								<TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource FieldLabel}">Effect</TextBlock>
-								<ComboBox Grid.Row="0" Grid.Column="1" ItemsSource="{x:Static local:AeroController.KeyboardEffectChoices}"
-								          ItemTemplate="{StaticResource KeyboardEffectItem}" MaxDropDownHeight="420"
-								          SelectedValuePath="Id" SelectedValue="{Binding Controller.KeyboardEffect}" />
-
-								<TextBlock Grid.Row="1" Grid.Column="0" Style="{StaticResource FieldLabel}"
-								           Visibility="{Binding Path=Controller.KeyboardChoice.UsesPresetColor, Converter={StaticResource BoolVisConv}}">Colour</TextBlock>
-								<ComboBox Grid.Row="1" Grid.Column="1" HorizontalAlignment="Left" MinWidth="140"
-								          Visibility="{Binding Path=Controller.KeyboardChoice.UsesPresetColor, Converter={StaticResource BoolVisConv}}"
-								          ItemsSource="{x:Static local:AeroController.KeyboardPresetColors}" DisplayMemberPath="Label"
-								          SelectedValuePath="Value" SelectedValue="{Binding Controller.KeyboardPresetColor}" />
-
-								<TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource FieldLabel}"
-								           Visibility="{Binding Path=Controller.KeyboardChoice.HasColor1, Converter={StaticResource BoolVisConv}}">Colours</TextBlock>
-								<StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal"
-								            Visibility="{Binding Path=Controller.KeyboardChoice.HasColor1, Converter={StaticResource BoolVisConv}}">
-									<Button Click="onKeyboardColor1Clicked" Padding="4" ToolTip="Pick a colour">
-										<Border Width="44" Height="14" CornerRadius="2" Background="{Binding Path=Controller.KeyboardColor1Brush, Mode=OneWay}" />
-									</Button>
-									<Button Click="onKeyboardColor2Clicked" Padding="4" Margin="6 1 1 1" ToolTip="Pick the second colour"
-									        Visibility="{Binding Path=Controller.KeyboardChoice.HasColor2, Converter={StaticResource BoolVisConv}}">
-										<Border Width="44" Height="14" CornerRadius="2" Background="{Binding Path=Controller.KeyboardColor2Brush, Mode=OneWay}" />
-									</Button>
-								</StackPanel>
-
-								<TextBlock Grid.Row="3" Grid.Column="0" Style="{StaticResource FieldLabel}"
-								           Visibility="{Binding Path=Controller.KeyboardChoice.UsesSpeed, Converter={StaticResource BoolVisConv}}">Speed</TextBlock>
-								<DockPanel Grid.Row="3" Grid.Column="1"
-								           Visibility="{Binding Path=Controller.KeyboardChoice.UsesSpeed, Converter={StaticResource BoolVisConv}}">
-									<TextBlock DockPanel.Dock="Right" Width="30" TextAlignment="Right" VerticalAlignment="Center"
-									           Text="{Binding Path=Controller.KeyboardSpeed, Mode=OneWay}" />
-									<Slider Minimum="1" Maximum="10" IsSnapToTickEnabled="True" TickFrequency="1" VerticalAlignment="Center"
-									        Value="{Binding Path=Controller.KeyboardSpeed}" />
-								</DockPanel>
-
-								<TextBlock Grid.Row="4" Grid.Column="0" Style="{StaticResource FieldLabel}"
-								           Visibility="{Binding Path=Controller.KeyboardChoice.UsesDirection, Converter={StaticResource BoolVisConv}}">Direction</TextBlock>
-								<ComboBox Grid.Row="4" Grid.Column="1" HorizontalAlignment="Left" MinWidth="140"
-								          Visibility="{Binding Path=Controller.KeyboardChoice.UsesDirection, Converter={StaticResource BoolVisConv}}"
-								          ItemsSource="{x:Static local:AeroController.KeyboardDirections}" DisplayMemberPath="Label"
-								          SelectedValuePath="Value" SelectedValue="{Binding Controller.KeyboardDirection}" />
-							</Grid>
-
-							<StackPanel Orientation="Horizontal" Margin="0 4 0 0"
-							            Visibility="{Binding Path=Controller.KeyboardChoice.IsCustom, Converter={StaticResource BoolVisConv}}">
-								<CheckBox IsChecked="{Binding Controller.KeyboardHighlightGameKeys}" VerticalAlignment="Center"
-								          ToolTip="While game mode is on, light up W A S D and the arrow keys in their own colour.">
-									Highlight WASD and arrows while gaming
-								</CheckBox>
-								<Button Click="onKeyboardGameKeysColorClicked" Padding="4" Margin="8 1 1 1" ToolTip="Pick the highlight colour">
-									<Border Width="30" Height="12" CornerRadius="2" Background="{Binding Path=Controller.KeyboardGameKeysBrush, Mode=OneWay}" />
-								</Button>
-							</StackPanel>
-
-							<TextBlock Margin="0 6 0 0" Style="{StaticResource DimText}">
-								Brightness: Fn + Space. Effects marked G run on the keyboard itself; the others are drawn key by key by AeroCtl.
-							</TextBlock>
-							<TextBlock Margin="0 4 0 0" TextWrapping="Wrap" Foreground="{DynamicResource Theme.Warn}"
-							           Text="{Binding Path=Controller.KeyboardStatus, Mode=OneWay}"
-							           Visibility="{Binding Path=Controller.KeyboardStatus, Mode=OneWay, Converter={StaticResource NotNullVisConv}}" />
-						</StackPanel>
-					</GroupBox>
-
-					<!-- Display -->
-					<GroupBox Header="🖥  Display">
-						<StackPanel>
-							<DockPanel>
-								<TextBlock DockPanel.Dock="Left" Style="{StaticResource FieldLabel}" Width="120">Brightness</TextBlock>
-								<TextBlock DockPanel.Dock="Right" Width="38" TextAlignment="Right" VerticalAlignment="Center">
-									<Run Text="{Binding Path=Controller.DisplayBrightness, Mode=OneWay}" /><Run Text="%" />
-								</TextBlock>
-								<Slider Minimum="0" Maximum="100" IsSnapToTickEnabled="True" VerticalAlignment="Center"
-								        Value="{Binding Path=Controller.DisplayBrightness}" />
-							</DockPanel>
-
-							<Grid Margin="0 4 0 0">
-								<Grid.ColumnDefinitions>
-									<ColumnDefinition Width="Auto" />
-									<ColumnDefinition Width="110" />
-								</Grid.ColumnDefinitions>
-								<Grid.RowDefinitions>
-									<RowDefinition Height="Auto" />
-									<RowDefinition Height="Auto" />
-									<RowDefinition Height="Auto" />
-								</Grid.RowDefinitions>
-
-								<TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource FieldLabel}">Refresh rate now</TextBlock>
-								<ComboBox Grid.Row="0" Grid.Column="1" ItemsSource="{Binding Path=Controller.DisplayFrequencies}"
-								          SelectedItem="{Binding Path=Controller.DisplayFrequency}" ItemTemplate="{StaticResource FrequencyItem}"
-								          IsEnabled="{Binding Path=Controller.DisplayAvailable}" />
-
-								<TextBlock Grid.Row="1" Grid.Column="0" Style="{StaticResource FieldLabel}">Switch to on battery</TextBlock>
-								<ComboBox Grid.Row="1" Grid.Column="1" ItemsSource="{Binding Path=Controller.DisplayFrequencyChoices}"
-								          SelectedItem="{Binding Path=Controller.DisplayFrequencyDc}" ItemTemplate="{StaticResource FrequencyItem}"
-								          IsEnabled="{Binding Path=Controller.DisplayAvailable}" />
-
-								<TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource FieldLabel}">Switch to when plugged in</TextBlock>
-								<ComboBox Grid.Row="2" Grid.Column="1" ItemsSource="{Binding Path=Controller.DisplayFrequencyChoices}"
-								          SelectedItem="{Binding Path=Controller.DisplayFrequencyAc}" ItemTemplate="{StaticResource FrequencyItem}"
-								          IsEnabled="{Binding Path=Controller.DisplayAvailable}" />
-							</Grid>
-
-							<CheckBox Margin="0 6 0 0" IsChecked="{Binding Controller.AutoStaticControl}"
-							          ToolTip="For OLED screens: dims the screen when you're away (to 70% after 5 minutes, more after 10) to help prevent burn-in. Paused while a game is running.">
-								Dim the screen when idle (OLED burn-in protection)
-							</CheckBox>
-						</StackPanel>
-					</GroupBox>
-
-					<!-- Battery -->
-					<GroupBox Header="🔋  Battery">
-						<StackPanel>
-							<TextBlock TextWrapping="Wrap">
-								<Run Text="{Binding Path=Controller.BatteryState, Mode=OneWay, Converter={StaticResource BattConv}}" /><Run Text=" · " /><Run Text="{Binding Path=Controller.BatteryString, Mode=OneWay}" />
-							</TextBlock>
-							<TextBlock Style="{StaticResource DimText}" Margin="0 2 0 0">
-								<Run Text="Cycles: " /><Run Text="{Binding Path=Controller.BatteryCycles, Mode=OneWay}" /><Run Text=" · Health: " /><Run Text="{Binding Path=Controller.BatteryHealth, Mode=OneWay}" />
-							</TextBlock>
-
-							<Separator />
-
-							<WrapPanel>
-								<CheckBox Margin="0 3 22 3" IsChecked="{Binding Path=Controller.ChargeStopEnabled}"
-								          ToolTip="Tells the battery controller to stop charging at the percentage below (kinder to the battery when you're mostly plugged in).">
+				<!-- Shared by all profiles: status, and system and laptop info -->
+				<Border Style="{StaticResource Panel}" Margin="8 20 8 0">
+					<Grid x:Name="TopColumns">
+						<Grid.ColumnDefinitions>
+							<ColumnDefinition Width="*" />
+							<ColumnDefinition Width="*" />
+						</Grid.ColumnDefinitions>
+						<Grid.RowDefinitions>
+							<RowDefinition Height="Auto" />
+							<RowDefinition Height="Auto" />
+						</Grid.RowDefinitions>
+						<StackPanel x:Name="TopLeft" Grid.Row="0" Grid.Column="0">
+							<!-- Status -->
+							<GroupBox>
+								<GroupBox.Header>
 									<StackPanel Orientation="Horizontal">
-										<TextBlock>Stop charging at</TextBlock>
-										<ContentControl Style="{StaticResource FactoryBadge}" />
+										<!-- A gauge -->
+										<Viewbox Width="15" Height="15" Margin="0 0 8 0" VerticalAlignment="Center">
+											<Canvas Width="16" Height="16">
+												<Path Stroke="{DynamicResource Theme.Foreground}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+												      Data="M2,12.5 A6.6,6.6 0 1 1 14,12.5 M8,10.4 L11.2,5.6" />
+												<Path Fill="{DynamicResource Theme.Foreground}" Data="M6.6,10.4 A1.4,1.4 0 1 1 9.4,10.4 A1.4,1.4 0 1 1 6.6,10.4 Z" />
+											</Canvas>
+										</Viewbox>
+										<TextBlock Text="Status" VerticalAlignment="Center" />
 									</StackPanel>
-								</CheckBox>
-								<CheckBox Margin="0 3 22 3" IsChecked="{Binding Path=Controller.SmartCharge}"
-								          ToolTip="Gigabyte's 'Smart Charge'. What exactly it does isn't documented.">
-									<StackPanel Orientation="Horizontal">
-										<TextBlock>Smart Charge</TextBlock>
-										<ContentControl Style="{StaticResource FactoryBadge}" />
-									</StackPanel>
-								</CheckBox>
-							</WrapPanel>
-
-							<DockPanel IsEnabled="{Binding Path=Controller.ChargeStopEnabled}">
-								<TextBlock DockPanel.Dock="Right" Width="38" TextAlignment="Right" VerticalAlignment="Center">
-									<Run Text="{Binding Path=Controller.ChargeStop, Mode=OneWay}" /><Run Text="%" />
-								</TextBlock>
-								<Slider Minimum="1" Maximum="100" IsSnapToTickEnabled="True" VerticalAlignment="Center"
-								        Value="{Binding Path=Controller.ChargeStop}" />
-							</DockPanel>
-						</StackPanel>
-					</GroupBox>
-
-					<!-- System -->
-					<Expander Header="⚙  System and laptop info">
-						<StackPanel>
-							<StackPanel Orientation="Horizontal" Margin="0 0 0 6">
-								<TextBlock Style="{StaticResource FieldLabel}">Tray icon shows</TextBlock>
-								<ComboBox MinWidth="170" ItemsSource="{x:Static local:AeroController.TrayIconModes}" DisplayMemberPath="Label"
-								          SelectedValuePath="Value" SelectedValue="{Binding Controller.TrayIconMode}"
-								          ToolTip="Live temperatures right in the taskbar. Colours: blue = cool, green = warm, orange = hot, red = very hot. Grey = GPU asleep." />
-							</StackPanel>
-							<WrapPanel>
-								<StackPanel Margin="0 0 28 0">
-									<CheckBox IsChecked="{Binding Controller.WifiEnabled}" ToolTip="Hardware radio switch.">Wi-Fi</CheckBox>
-									<CheckBox IsChecked="{Binding Controller.BluetoothEnabled}" ToolTip="Hardware radio switch.">Bluetooth</CheckBox>
-									<CheckBox IsChecked="{Binding Controller.CameraEnabled}" ToolTip="Built-in webcam switch.">Camera</CheckBox>
-								</StackPanel>
-								<StackPanel Margin="0 0 28 0">
-									<CheckBox IsChecked="{Binding Controller.SleepUsbCharge}" IsEnabled="{Binding Controller.SleepUsbChargeSupported}"
-									          ToolTip="Keeps charging USB devices while the laptop sleeps. Might not work on all models.">
-										USB charging while asleep
-									</CheckBox>
-									<CheckBox IsChecked="{Binding Controller.HibernationUsbCharge}" IsEnabled="{Binding Controller.HibernationUsbChargeSupported}"
-									          ToolTip="Keeps charging USB devices while the laptop hibernates. Might not work on all models.">
-										USB charging while hibernating
-									</CheckBox>
-									<CheckBox IsChecked="{Binding Controller.StartMinimized}" ToolTip="Start AeroCtl hidden in the tray.">
-										Start in the tray
-									</CheckBox>
-								</StackPanel>
-							</WrapPanel>
-
-							<Separator />
-
-							<Grid>
-								<Grid.RowDefinitions>
-									<RowDefinition Height="Auto" />
-									<RowDefinition Height="Auto" />
-									<RowDefinition Height="Auto" />
-									<RowDefinition Height="Auto" />
-								</Grid.RowDefinitions>
-								<Grid.ColumnDefinitions>
-									<ColumnDefinition Width="Auto" />
-									<ColumnDefinition Width="*" />
-								</Grid.ColumnDefinitions>
-
-								<TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource FieldLabel}">Model / SKU</TextBlock>
-								<Grid Grid.Row="0" Grid.Column="1">
+								</GroupBox.Header>
+								<Grid>
 									<Grid.ColumnDefinitions>
-										<ColumnDefinition Width="*" />
+										<ColumnDefinition Width="Auto" />
 										<ColumnDefinition Width="*" />
 									</Grid.ColumnDefinitions>
-									<TextBox Grid.Column="0" IsReadOnly="True" Text="{Binding Path=Controller.BaseBoard, Mode=OneWay}" />
-									<TextBox Grid.Column="1" IsReadOnly="True" Text="{Binding Path=Controller.Sku, Mode=OneWay}" />
+									<Grid.RowDefinitions>
+										<RowDefinition Height="Auto" />
+										<RowDefinition Height="Auto" />
+										<RowDefinition Height="Auto" />
+										<RowDefinition Height="Auto" />
+										<RowDefinition Height="Auto" />
+										<RowDefinition Height="Auto" />
+										<RowDefinition Height="Auto" />
+										<RowDefinition Height="Auto" />
+										<RowDefinition Height="Auto" />
+										<RowDefinition Height="Auto" />
+										<RowDefinition Height="Auto" />
+									</Grid.RowDefinitions>
+
+									<TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource FieldLabel}" ToolTip="Temperature · use · clock speed">CPU</TextBlock>
+									<TextBlock Grid.Row="0" Grid.Column="1" Margin="0 3" Style="{StaticResource WarnText}"
+									           Text="{Binding Path=Controller.CpuThrottleText, Mode=OneWay}"
+									           Tag="{Binding Path=Controller.CpuThrottling, Mode=OneWay}" />
+
+									<TextBlock Grid.Row="1" Grid.Column="0" Style="{StaticResource FieldLabel}"
+									           ToolTip="The NVIDIA RTX GPU. Temperature and use come from the laptop and Windows, so reading them never wakes it up.">NVIDIA</TextBlock>
+									<TextBlock Grid.Row="1" Grid.Column="1" Margin="0 3" Style="{StaticResource WarnText}"
+									           Text="{Binding Path=Controller.GpuThrottleText, Mode=OneWay}"
+									           Tag="{Binding Path=Controller.GpuThrottling, Mode=OneWay}" />
+
+									<TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource FieldLabel}"
+									           ToolTip="The Intel graphics built into the CPU. Windows uses it for the desktop and for apps that don't ask for the NVIDIA GPU.">Intel</TextBlock>
+									<TextBlock Grid.Row="2" Grid.Column="1" Margin="0 3" Text="{Binding Path=Controller.IntelGpuText, Mode=OneWay}" />
+
+									<TextBlock Grid.Row="3" Grid.Column="0" Style="{StaticResource FieldLabel}">Power</TextBlock>
+									<TextBlock Grid.Row="3" Grid.Column="1" Margin="0 3" TextWrapping="Wrap" Text="{Binding Path=Controller.PowerText, Mode=OneWay}"
+									           ToolTip="CPU: Intel's own measurement. GPU: NVIDIA's (read while the GPU is busy). Total: measured exactly on battery; when plugged in it's CPU + GPU + the rest of the laptop (screen, memory, SSD, fans), which AeroCtl learns while you're on battery. 'From the charger' includes battery charging. The peak is the highest total in the last 5 minutes." />
+
+									<TextBlock Grid.Row="4" Grid.Column="0" Style="{StaticResource FieldLabel}"
+									           Visibility="{Binding Path=Controller.FrameRateText, Mode=OneWay, Converter={StaticResource NotNullVisConv}}">Frames</TextBlock>
+									<TextBlock Grid.Row="4" Grid.Column="1" Margin="0 3" TextWrapping="Wrap" FontWeight="SemiBold"
+									           Text="{Binding Path=Controller.FrameRateText, Mode=OneWay}"
+									           Visibility="{Binding Path=Controller.FrameRateText, Mode=OneWay, Converter={StaticResource NotNullVisConv}}"
+									           ToolTip="The game's frame rate while game mode is on, from Windows' own graphics events (the same source PresentMon and NVIDIA FrameView use), so it works whichever monitor the game is on. 1% low: the frame rate of the slowest 1% of frames over the last 10 s; a big gap to the frame rate means stutter. Slowest frame: the longest single frame in that time." />
+
+									<TextBlock Grid.Row="5" Grid.Column="0" Style="{StaticResource FieldLabel}">Fans</TextBlock>
+									<TextBlock Grid.Row="5" Grid.Column="1" Margin="0 3" ToolTip="Fan speeds and duty as reported by the laptop.">
+										<Run Text="{Binding Path=Controller.FanRpm1, Mode=OneWay}" /><Run Text=" / " /><Run Text="{Binding Path=Controller.FanRpm2, Mode=OneWay}" /><Run Text=" RPM · " /><Run Text="{Binding Path=Controller.FanPwm, Mode=OneWay, StringFormat=F0}" /><Run Text="% duty" />
+									</TextBlock>
+
+									<TextBlock Grid.Row="6" Grid.Column="0" Grid.ColumnSpan="2" Margin="0 4 0 0" TextWrapping="Wrap"
+									           Foreground="{DynamicResource Theme.Good}" FontWeight="SemiBold"
+									           Text="{Binding Path=Controller.GameModeSummary, Mode=OneWay}"
+									           Visibility="{Binding Path=Controller.GameModeSummary, Mode=OneWay, Converter={StaticResource NotNullVisConv}}"
+									           ToolTip="Picking a fan profile or changing the thermal target while the game runs overrides game mode until the game closes." />
+
+									<TextBlock Grid.Row="7" Grid.Column="0" Grid.ColumnSpan="2" Margin="0 2 0 0" Style="{StaticResource DimText}"
+									           Visibility="{Binding Path=Controller.SoftwareFanStatus, Mode=OneWay, Converter={StaticResource NotNullVisConv}}">
+										<Run Text="Software fan: " /><Run Text="{Binding Path=Controller.SoftwareFanStatus, Mode=OneWay}" />
+									</TextBlock>
+
+									<Separator Grid.Row="8" Grid.Column="0" Grid.ColumnSpan="2" />
+
+									<DockPanel Grid.Row="9" Grid.Column="0" Grid.ColumnSpan="2" LastChildFill="True">
+										<StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top" Margin="10 0 0 0">
+											<CheckBox IsChecked="{Binding Controller.ThrottleLogging}" Margin="0"
+											          ToolTip="Writes a line every second to throttle-log.csv (next to AeroCtl's settings) so you can check a gaming session afterwards.">
+												Log to file
+											</CheckBox>
+											<TextBlock Margin="10 0 0 0" VerticalAlignment="Center">
+												<Hyperlink Click="onOpenLogFolderClicked">Open folder</Hyperlink>
+											</TextBlock>
+										</StackPanel>
+										<TextBlock Style="{StaticResource DimText}" Text="{Binding Path=Controller.ThrottleHistoryText, Mode=OneWay}" />
+									</DockPanel>
+
 								</Grid>
-
-								<TextBlock Grid.Row="1" Grid.Column="0" Style="{StaticResource FieldLabel}">Serial number</TextBlock>
-								<TextBox Grid.Row="1" Grid.Column="1" x:Name="SnTextBox" IsReadOnly="True"
-								         ToolTip="Click to reveal." Text="{Binding Path=Controller.SerialNumber, Mode=OneWay}">
-									<TextBox.Resources>
-										<Style TargetType="{x:Type ScrollViewer}">
-											<Style.Triggers>
-												<DataTrigger Binding="{Binding ElementName=SnTextBox, Path=IsFocused}" Value="False">
-													<Setter Property="Effect">
-														<Setter.Value>
-															<BlurEffect Radius="10" />
-														</Setter.Value>
-													</Setter>
-												</DataTrigger>
-											</Style.Triggers>
-										</Style>
-									</TextBox.Resources>
-								</TextBox>
-
-								<TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource FieldLabel}">BIOS</TextBlock>
-								<TextBox Grid.Row="2" Grid.Column="1" IsReadOnly="True" Text="{Binding Path=Controller.BiosVersion, Mode=OneWay}" />
-
-								<TextBlock Grid.Row="3" Grid.Column="0" Style="{StaticResource FieldLabel}">Keyboard firmware</TextBlock>
-								<DockPanel Grid.Row="3" Grid.Column="1">
-									<Button DockPanel.Dock="Right" Click="onResetKeyboardClicked" Margin="4 1 1 1"
-									        ToolTip="Resets the keyboard controller. Sometimes its firmware gets stuck; this usually fixes it.">
-										Reset keyboard
-									</Button>
-									<TextBox IsReadOnly="True" Text="{Binding Path=Controller.KeyboardFwVersion, Mode=OneWay}" />
-								</DockPanel>
-							</Grid>
+							</GroupBox>
 						</StackPanel>
-					</Expander>
+						<StackPanel x:Name="TopRight" Grid.Row="0" Grid.Column="1">
+							<!-- System -->
+							<GroupBox Header="⚙  System and laptop info">
+								<StackPanel>
+									<StackPanel Orientation="Horizontal" Margin="0 0 0 6">
+										<TextBlock Style="{StaticResource FieldLabel}">Tray icon shows</TextBlock>
+										<ComboBox MinWidth="170" ItemsSource="{x:Static local:AeroController.TrayIconModes}" DisplayMemberPath="Label"
+										          SelectedValuePath="Value" SelectedValue="{Binding Controller.TrayIconMode}"
+										          ToolTip="Live temperatures right in the taskbar. Colours: blue = cool, green = warm, orange = hot, red = very hot. Grey = GPU asleep." />
+									</StackPanel>
+									<WrapPanel>
+										<StackPanel Margin="0 0 28 0">
+											<CheckBox IsChecked="{Binding Controller.WifiEnabled}" ToolTip="Hardware radio switch.">Wi-Fi</CheckBox>
+											<CheckBox IsChecked="{Binding Controller.BluetoothEnabled}" ToolTip="Hardware radio switch.">Bluetooth</CheckBox>
+											<CheckBox IsChecked="{Binding Controller.CameraEnabled}" ToolTip="Built-in webcam switch.">Camera</CheckBox>
+										</StackPanel>
+										<StackPanel Margin="0 0 28 0">
+											<CheckBox IsChecked="{Binding Controller.SleepUsbCharge}" IsEnabled="{Binding Controller.SleepUsbChargeSupported}"
+											          ToolTip="Keeps charging USB devices while the laptop sleeps. Might not work on all models.">
+												USB charging while asleep
+											</CheckBox>
+											<CheckBox IsChecked="{Binding Controller.HibernationUsbCharge}" IsEnabled="{Binding Controller.HibernationUsbChargeSupported}"
+											          ToolTip="Keeps charging USB devices while the laptop hibernates. Might not work on all models.">
+												USB charging while hibernating
+											</CheckBox>
+											<CheckBox IsChecked="{Binding Controller.StartMinimized}" ToolTip="Start AeroCtl hidden in the tray.">
+												Start in the tray
+											</CheckBox>
+										</StackPanel>
+									</WrapPanel>
 
-				</StackPanel>
+									<Separator />
 
-				<StackPanel Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2" Orientation="Horizontal" Margin="10 10 10 0">
+									<Grid>
+										<Grid.RowDefinitions>
+											<RowDefinition Height="Auto" />
+											<RowDefinition Height="Auto" />
+											<RowDefinition Height="Auto" />
+											<RowDefinition Height="Auto" />
+										</Grid.RowDefinitions>
+										<Grid.ColumnDefinitions>
+											<ColumnDefinition Width="Auto" />
+											<ColumnDefinition Width="*" />
+										</Grid.ColumnDefinitions>
+
+										<TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource FieldLabel}">Model / SKU</TextBlock>
+										<Grid Grid.Row="0" Grid.Column="1">
+											<Grid.ColumnDefinitions>
+												<ColumnDefinition Width="*" />
+												<ColumnDefinition Width="*" />
+											</Grid.ColumnDefinitions>
+											<TextBox Grid.Column="0" IsReadOnly="True" Text="{Binding Path=Controller.BaseBoard, Mode=OneWay}" />
+											<TextBox Grid.Column="1" IsReadOnly="True" Text="{Binding Path=Controller.Sku, Mode=OneWay}" />
+										</Grid>
+
+										<TextBlock Grid.Row="1" Grid.Column="0" Style="{StaticResource FieldLabel}">Serial number</TextBlock>
+										<TextBox Grid.Row="1" Grid.Column="1" x:Name="SnTextBox" IsReadOnly="True"
+										         ToolTip="Click to reveal." Text="{Binding Path=Controller.SerialNumber, Mode=OneWay}">
+											<TextBox.Resources>
+												<Style TargetType="{x:Type ScrollViewer}">
+													<Style.Triggers>
+														<DataTrigger Binding="{Binding ElementName=SnTextBox, Path=IsFocused}" Value="False">
+															<Setter Property="Effect">
+																<Setter.Value>
+																	<BlurEffect Radius="10" />
+																</Setter.Value>
+															</Setter>
+														</DataTrigger>
+													</Style.Triggers>
+												</Style>
+											</TextBox.Resources>
+										</TextBox>
+
+										<TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource FieldLabel}">BIOS</TextBlock>
+										<TextBox Grid.Row="2" Grid.Column="1" IsReadOnly="True" Text="{Binding Path=Controller.BiosVersion, Mode=OneWay}" />
+
+										<TextBlock Grid.Row="3" Grid.Column="0" Style="{StaticResource FieldLabel}">Keyboard firmware</TextBlock>
+										<DockPanel Grid.Row="3" Grid.Column="1">
+											<Button DockPanel.Dock="Right" Click="onResetKeyboardClicked" Margin="4 1 1 1"
+											        ToolTip="Resets the keyboard controller. Sometimes its firmware gets stuck; this usually fixes it.">
+												Reset keyboard
+											</Button>
+											<TextBox IsReadOnly="True" Text="{Binding Path=Controller.KeyboardFwVersion, Mode=OneWay}" />
+										</DockPanel>
+									</Grid>
+								</StackPanel>
+							</GroupBox>
+						</StackPanel>
+					</Grid>
+				</Border>
+
+				<StackPanel Orientation="Horizontal" Margin="10 10 10 0">
 					<ContentControl Style="{StaticResource FactoryBadge}" Margin="0 0 6 0" />
-						<TextBlock Style="{StaticResource DimText}" Text="= Gigabyte factory setting, built into the laptop's firmware" />
-					</StackPanel>
-			</Grid>
+					<TextBlock Style="{StaticResource DimText}" Text="= Gigabyte factory setting, built into the laptop's firmware" />
+				</StackPanel>
+			</StackPanel>
 		</ScrollViewer>
 	</DockPanel>
 </Window>
