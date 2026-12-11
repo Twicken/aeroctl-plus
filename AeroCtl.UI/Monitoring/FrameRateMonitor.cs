@@ -42,6 +42,7 @@ public sealed class FrameRateMonitor : IDisposable
 	private readonly object sync = new();
 	private readonly Dictionary<int, Queue<long>> presents = new();
 	private readonly Dictionary<int, (long Start, long Stop)> threads = new();
+	private readonly Dictionary<int, long> taken = new(); // Per process: the newest frame already handed out by TakeNewFrameTimes.
 	private readonly EventRecordCallback callback;
 	private readonly long dxgiLo, dxgiHi, d3d9Lo, d3d9Hi;
 
@@ -199,7 +200,10 @@ public sealed class FrameRateMonitor : IDisposable
 			if (gone != null)
 			{
 				foreach (int pid in gone)
+				{
 					this.presents.Remove(pid);
+					this.taken.Remove(pid);
+				}
 				if (this.threads.Count > 1000)
 					this.threads.Clear();
 			}
@@ -234,6 +238,33 @@ public sealed class FrameRateMonitor : IDisposable
 		double slowest = gaps[^1] / (double)TimeSpan.TicksPerMillisecond;
 
 		return new FrameStats(fps, Math.Min(low, fps), slowest);
+	}
+
+	/// <summary>
+	/// How long each of the process's frames took (in 100 ns ticks) since the last call, for whole-session statistics
+	/// such as the 1% low of a game.
+	/// </summary>
+	public List<long> TakeNewFrameTimes(int processId)
+	{
+		List<long> times = new();
+		lock (this.sync)
+		{
+			if (!this.presents.TryGetValue(processId, out Queue<long> q) || q.Count < 2)
+				return times;
+
+			this.taken.TryGetValue(processId, out long mark);
+			long previous = 0;
+			foreach (long t in q)
+			{
+				if (previous != 0 && t > mark && t > previous)
+					times.Add(t - previous);
+				previous = t;
+			}
+
+			this.taken[processId] = previous;
+		}
+
+		return times;
 	}
 
 	/// <summary>

@@ -18,4 +18,8 @@
 	<SolidColorBrush x:Key="Theme.Badge" Color="#E07B16" />
 	<SolidColorBrush x:Key="Theme.Link" Color="#7DB8FF" />
 	<SolidColorBrush x:Key="Theme.Track" Color="#4A4F57" />
+	<!-- Live graph series (categorical slots 1-3, validated for colour-blind separation against this background). -->
+	<SolidColorBrush x:Key="Chart.Cpu" Color="#338CED" />
+	<SolidColorBrush x:Key="Chart.Gpu" Color="#E76624" />
+	<SolidColorBrush x:Key="Chart.Fps" Color="#00A888" />
 </ResourceDictionary>

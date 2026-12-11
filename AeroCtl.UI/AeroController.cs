@@ -21,7 +21,7 @@ namespace AeroCtl.UI;
 /// <summary>
 /// Contain the current state of the laptop for data binding and controls its various properties.
 /// </summary>
-public class AeroController : INotifyPropertyChanged
+public partial class AeroController : INotifyPropertyChanged
 {
 	#region Fields
 
@@ -1925,7 +1925,10 @@ public class AeroController : INotifyPropertyChanged
 				this.gameFanOverride = false;
 				this.gameThermalOverride = false;
 				this.profileForApp(this.gameWatcher.GameName);
+				this.takeGameMemorySpeed();
+				this.startSession();
 				this.resetAutoThermal();
+				this.refreshCpuFloorStatus();
 
 				// Also when both use the software fan: it switches from the desktop curve to the gaming one.
 				if (this.gameFanProfile != this.fanProfile || this.gameFanProfile == FanProfile.Software)
@@ -1951,9 +1954,13 @@ public class AeroController : INotifyPropertyChanged
 			case GameModeTransition.Switched:
 			{
 				// Another game took over: its profile (or Default), and a fresh start for its settings.
+				this.finishSession();
 				this.gameFanOverride = false;
 				this.gameThermalOverride = false;
 				this.profileForApp(this.gameWatcher.GameName);
+				this.takeGameMemorySpeed();
+				this.startSession();
+				this.refreshCpuFloorStatus();
 				this.resetAutoThermal();
 				this.balancer.Reset();
 				this.cpuSaver.Reset();
@@ -1970,6 +1977,7 @@ public class AeroController : INotifyPropertyChanged
 
 			case GameModeTransition.Ended:
 			{
+				GameSession finished = this.finishSession();
 				FanProfile wasEffective = this.gameFanOverride ? this.fanProfile : this.gameFanProfile;
 				if (wasEffective != this.fanProfile || this.fanProfile == FanProfile.Software)
 					this.FanProfileInvalid = true;
@@ -1984,7 +1992,8 @@ public class AeroController : INotifyPropertyChanged
 				this.profileAfterApp();
 
 				this.onGameStateChanged();
-				this.GameModeChanged?.Invoke(this, $"Game mode off: fans back to {describeProfile(this.fanProfile)}.");
+				this.refreshCpuFloorStatus();
+				this.GameModeChanged?.Invoke(this, $"Game mode off: fans back to {describeProfile(this.fanProfile)}.{shortSummary(finished)}");
 				break;
 			}
 		}
@@ -2162,8 +2171,8 @@ public class AeroController : INotifyPropertyChanged
 				GpuUsageSnapshot usage = GpuUsageReader.Shared.Read(TimeSpan.FromSeconds(0.9));
 
 				// Asking the NVIDIA driver for details would wake a sleeping GPU, so only do it while something keeps
-				// it busy anyway (a game, or anything using it a lot).
-				bool queryGpu = gpuSensorTemp > 0.0 && (gaming || usage.Nvidia is >= 20.0);
+				// it busy anyway (a game, or anything using it a lot), or while it drives a screen (then it can't sleep).
+				bool queryGpu = gpuSensorTemp > 0.0 && (gaming || usage.Nvidia is >= 20.0 || DisplayAdapters.NvidiaDrivesDisplay());
 				if (wasQueried && !queryGpu)
 					this.throttleMonitor.ReleaseGpu();
 
@@ -2190,6 +2199,7 @@ public class AeroController : INotifyPropertyChanged
 			CpuSaverMhz = this.cpuSaver.Cap > 0 ? this.cpuSaver.Cap : null,
 		};
 		this.throttleMonitor.WriteLog(sample);
+		this.recordSecond(sample, frames, gaming, cpuTemp, gpuSensorTemp);
 
 		this.gpuThermalThrottling = sample.IsGpuThermalThrottling;
 		this.lastGpuUse = sample.GpuUtilization;
@@ -3130,6 +3140,8 @@ public class AeroController : INotifyPropertyChanged
 			// Auto balance replaces the fixed "while gaming" limits and the GPU temperature target.
 			int gpuTarget = this.balancerGpuTarget;
 			this.updateAutoThermalTarget(gpuTarget);
+			int learnedFloor = this.currentCpuFloor();
+			this.balancer.LearnedFloor = this.learnCpuFloor ? learnedFloor : 0;
 			this.balancer.Update(
 				new BalancerInputs(this.CpuTemperature, this.GpuTemperature, this.lastCpuUse, this.lastCpuBusiest,
 					this.lastCpuClock, this.lastGpuUse, this.lastGpuClock),
@@ -3186,6 +3198,13 @@ public class AeroController : INotifyPropertyChanged
 		if (gpuLimitInUse || target > 0 || balancing || this.offsetActive || this.gpuLimiter.AppliedMhz is > 0)
 			await Task.Run(() => this.gpuLimiter.Update(gpuLimit, gpuAwake));
 
+		await this.updateMemoryAsync(gpuAwake);
+		string memNote = this.memLimiter.AppliedMhz is int mem && mem > 0
+			? $" · GPU memory {GpuMemoryLimiter.Label(mem)}"
+			: this.memLimiter.Error is string memErr && (gaming ? this.memGameInForce : this.gpuMemMhzNormal) > 0
+				? $" · GPU memory limit failed: {memErr}"
+				: "";
+
 		if (balancing)
 		{
 			string c = cpuLimit > 0 ? $"CPU {cpuLimit / 1000.0:0.0} GHz" : "CPU free";
@@ -3195,7 +3214,7 @@ public class AeroController : INotifyPropertyChanged
 			string err = this.cpuLimiter.Error ?? this.gpuLimiter.Error;
 			this.LimitStatus = err != null
 				? $"Auto balance problem: {err}"
-				: $"Auto balance: {c}, {g} · CPU {this.CpuTemperature:F0} °C, GPU {this.GpuTemperature:F0} °C (target {target} °C) · {this.balancer.Reason}"
+				: $"Auto balance: {c}, {g}{memNote} · CPU {this.CpuTemperature:F0} °C, GPU {this.GpuTemperature:F0} °C (target {target} °C) · {this.balancer.Reason}"
 				  + (this.frameRateCpuSaver && this.cpuSaver.Reason.Length > 0 ? $" · CPU saver: {this.cpuSaver.Reason}" : "");
 			this.LimitError = err != null;
 			return;
@@ -3221,7 +3240,7 @@ public class AeroController : INotifyPropertyChanged
 		else
 			gpu = $"GPU capped at {gpuLimit} MHz";
 
-		this.LimitStatus = $"{cpu} · {gpu}";
+		this.LimitStatus = $"{cpu} · {gpu}{memNote}";
 		if (this.cpuEfficiency.Error != null)
 			this.LimitStatus += $" · CPU power saving failed: {this.cpuEfficiency.Error}";
 		this.LimitError = this.cpuLimiter.Error != null || this.cpuEfficiency.Error != null || (gpuLimit > 0 && this.gpuLimiter.Error != null);
@@ -3633,6 +3652,8 @@ public class AeroController : INotifyPropertyChanged
 			}
 		};
 		this.keyboard = new KeyboardLighting(() => this.Aero.Keyboard.Rgb);
+		this.memLimiter.Changed += (_, msg) => AeroLog.Write(msg);
+		this.memLimiter.ClocksFound += this.onMemClocksFound;
 		this.gpuLimiter.Changed += (_, msg) =>
 		{
 			// The temperature target nudges the cap every few seconds; don't fill the log with that.
@@ -3702,6 +3723,10 @@ public class AeroController : INotifyPropertyChanged
 			this.KeyboardColor2 = s.KeyboardColor2;
 			this.KeyboardGameKeysColor = s.KeyboardGameKeysColor;
 			this.KeyboardHighlightGameKeys = s.KeyboardHighlightGameKeys;
+			this.GpuMemMhzNormal = Math.Max(0, s.GpuMemMhzNormal);
+			this.GpuMemMhzGaming = Math.Max(0, s.GpuMemMhzGaming);
+			this.FrameRateTarget = Math.Max(0, s.FrameRateTarget);
+			this.LearnCpuFloor = s.LearnCpuFloor;
 		}
 		finally
 		{
@@ -3709,7 +3734,11 @@ public class AeroController : INotifyPropertyChanged
 			this.loading = false;
 		}
 
+		this.gpuMemChoices = null;
+		this.OnPropertyChanged(nameof(this.GpuMemChoices));
 		this.refreshProfiles();
+		this.refreshGameSummary();
+		this.refreshCpuFloorStatus();
 	}
 
 	private async Task applyFanProfileAsync()
@@ -4008,6 +4037,7 @@ public class AeroController : INotifyPropertyChanged
 
 	public async ValueTask DisposeAsync()
 	{
+		this.finishSession(); // The game's summary so far, and what was learned.
 		bool gameWasActive = this.gameWatcher.IsActive;
 		FanProfile effective = this.EffectiveFanProfile;
 		this.gameWatcher.Reset();
@@ -4060,6 +4090,7 @@ public class AeroController : INotifyPropertyChanged
 			}
 		}
 		await Task.Run(() => this.gpuLimiter.Dispose());
+		await Task.Run(() => this.memLimiter.Dispose());
 		AeroLog.Write("AeroCtl closed, limits removed");
 
 		this.throttleMonitor.Dispose();

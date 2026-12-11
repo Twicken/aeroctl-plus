@@ -277,6 +277,33 @@ public partial class FanCurveEditor : Window
 
 	public event EventHandler CurveApplied;
 
+	/// <summary>
+	/// Offers a ready-made curve (a preset) under the graph: its button asks first, then applies it and closes the
+	/// editor (the preset replaces the curve being edited).
+	/// </summary>
+	public void AddPreset(string label, string toolTip, string question, Action apply)
+	{
+		Button button = new()
+		{
+			Content = label,
+			ToolTip = toolTip,
+			Margin = new Thickness(5),
+			Padding = new Thickness(10, 0, 10, 0),
+			Focusable = false,
+		};
+		button.Click += (_, _) =>
+		{
+			if (MessageBox.Show(this, question, label, MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+				return;
+
+			apply();
+			this.Close();
+		};
+
+		this.presetPanel.Children.Add(button);
+		this.presetPanel.Visibility = Visibility.Visible;
+	}
+
 	private void applyButton_OnClick(object sender, RoutedEventArgs e)
 	{
 		for (int i = 0; i < this.Points.Length; ++i)

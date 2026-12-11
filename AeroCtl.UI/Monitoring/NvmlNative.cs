@@ -84,6 +84,16 @@ public static class NvmlNative
 	public static extern int DeviceResetGpuLockedClocks(IntPtr device);
 
 	/// <summary>
+	/// Locks the GPU memory clock to a range of its supported speeds (needs admin). Stays in force until reset or the
+	/// driver restarts.
+	/// </summary>
+	[DllImport(Dll, EntryPoint = "nvmlDeviceSetMemoryLockedClocks")]
+	public static extern int DeviceSetMemoryLockedClocks(IntPtr device, uint minMemClockMhz, uint maxMemClockMhz);
+
+	[DllImport(Dll, EntryPoint = "nvmlDeviceResetMemoryLockedClocks")]
+	public static extern int DeviceResetMemoryLockedClocks(IntPtr device);
+
+	/// <summary>
 	/// nvmlClockOffset_v1_t: clock offset for one clock domain and performance state.
 	/// </summary>
 	[StructLayout(LayoutKind.Sequential)]

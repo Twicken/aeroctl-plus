@@ -25,6 +25,10 @@
             <Button Name="deleteButton" Width="100" Click="deleteButton_OnClick" Margin="5" IsEnabled="{Binding IsCurveEditable}" Focusable="false">Delete point</Button>
             <TextBlock Name="infoLabel" VerticalAlignment="Center" Margin="6 0 0 0" />
         </StackPanel>
+        <!-- Ready-made curves for this editor (added from code, see AddPreset). -->
+        <WrapPanel Name="presetPanel" DockPanel.Dock="Bottom" Margin="9 8 4 0" Visibility="Collapsed">
+            <TextBlock VerticalAlignment="Center" Margin="0 0 4 0" Foreground="{DynamicResource Theme.ForegroundDim}">Ready-made curve:</TextBlock>
+        </WrapPanel>
         <DockPanel Margin="0 25 25 0">
             <TextBlock DockPanel.Dock="Bottom" Height="25" TextAlignment="Center" Foreground="{DynamicResource Theme.ForegroundDim}">Temperature in °C</TextBlock>
             <Grid DockPanel.Dock="Left" Width="25">

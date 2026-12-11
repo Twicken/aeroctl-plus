@@ -28,7 +28,7 @@ public partial class App
 	/// <summary>
 	/// AeroCtl Plus's version (shown in the window and the events log; the setup has its own copy in AeroCtlPlus.nsi).
 	/// </summary>
-	public const string Version = "1.1.1";
+	public const string Version = "1.2";
 
 	private const int notificationTimeout = 3000;
 	private const string messengerName = "AeroCtl.Messenger";

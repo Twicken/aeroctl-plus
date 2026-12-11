@@ -78,6 +78,15 @@ public sealed class ThermalBalancer
 	public DateTime SpareSince { get; private set; } = DateTime.MaxValue;
 
 	/// <summary>
+	/// The CPU speed the current game needs (learned from its frame rate, see <see cref="CpuFloorLearner"/>; 0 = none).
+	/// While the GPU has spare capacity the CPU isn't trimmed below it: the GPU's clock is eased first, and only when
+	/// the GPU gets near NVIDIA's own limit (where it would slow down hard) does the CPU go lower.
+	/// </summary>
+	public int LearnedFloor { get; set; }
+
+	private int spareFloor => Math.Max(CpuFloor, this.LearnedFloor);
+
+	/// <summary>
 	/// The GPU has spare capacity but the CPU is already at its lowest: only the thermal target can do more.
 	/// </summary>
 	public bool CpuShareAtFloor => this.CpuLimited && this.cpuCap <= CpuFloor;
@@ -264,7 +273,7 @@ public sealed class ThermalBalancer
 
 			// With GPU priority, let the CPU give up its heat first, unless the GPU is well over its target. ("Even":
 			// both at once.)
-			bool cpuCanStillGive = cpuGivesFirst && this.cpuCap > CpuFloor && !cpuBound && now >= this.cpuHoldUntil;
+			bool cpuCanStillGive = cpuGivesFirst && this.cpuCap > (this.CpuLimited ? this.spareFloor : CpuFloor) && !cpuBound && now >= this.cpuHoldUntil;
 			bool cutGpu = gpuOver >= 1.0 && (!cpuCanStillGive || gpuOver >= 3.0);
 
 			// With CPU priority, a hot CPU also gets help from a cooler GPU (shared heat pipes).
@@ -327,11 +336,26 @@ public sealed class ThermalBalancer
 			return;
 		}
 
+		// The speed the game needs (learned): kept unless the GPU gets near NVIDIA's limit, where it would slow down
+		// hard (much worse than a slower CPU).
+		int floor = gpu < hold + 2.0 ? this.spareFloor : CpuFloor;
+
+		// Back up to it after a dip below (or once it's been learned), when the GPU has cooled down a little.
+		if (this.LearnedFloor > CpuFloor && this.cpuCap < this.LearnedFloor && gpu <= hold - 1.0 && cpuOver < 0.0)
+		{
+			this.cpuCap = this.LearnedFloor;
+			this.nextShareChange = now + TimeSpan.FromSeconds(6);
+			this.Reason = $"GPU has spare capacity; GPU at {gpu:F0} °C, CPU back up to {this.LearnedFloor / 1000.0:0.0#} GHz (the speed this game needs)";
+			return;
+		}
+
 		if (gpu >= hold + 1.0)
 		{
-			if (this.cpuCap <= CpuFloor)
+			if (this.cpuCap <= floor)
 			{
-				this.Reason = $"GPU has spare capacity; GPU at {gpu:F0} °C with the CPU at its lowest";
+				this.Reason = floor > CpuFloor
+					? $"GPU has spare capacity; GPU at {gpu:F0} °C, CPU kept at {floor / 1000.0:0.0#} GHz (the speed this game needs)"
+					: $"GPU has spare capacity; GPU at {gpu:F0} °C with the CPU at its lowest";
 				return;
 			}
 
@@ -341,6 +365,8 @@ public sealed class ThermalBalancer
 
 			int amount = gpu >= hold + 4.0 ? 300 : gpu >= hold + 2.0 ? 200 : 100;
 			this.cutCpu(i, amount);
+			if (this.cpuCap < floor)
+				this.cpuCap = floor;
 			this.nextShareChange = now + TimeSpan.FromSeconds(gpu >= hold + 4.0 ? 3 : 6);
 			this.Reason = $"GPU has spare capacity; GPU at {gpu:F0} °C, trimming the CPU to cool the shared heat pipes";
 		}

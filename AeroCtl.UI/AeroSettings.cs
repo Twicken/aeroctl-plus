@@ -115,6 +115,41 @@ public class AeroSettings
 	public bool FrameRateCpuSaver { get; set; }
 
 	/// <summary>
+	/// GPU memory speed cap (MHz, 0 = full speed) when no game is running.
+	/// </summary>
+	public int GpuMemMhzNormal { get; set; }
+
+	/// <summary>
+	/// GPU memory speed cap (MHz, 0 = full speed) while gaming. Applied once when a game starts, never mid-game.
+	/// </summary>
+	public int GpuMemMhzGaming { get; set; }
+
+	/// <summary>
+	/// The frame rate the profile's games should reach (0 = none), for the game summary and the learned CPU floor.
+	/// </summary>
+	public int FrameRateTarget { get; set; }
+
+	/// <summary>
+	/// With auto balance: don't slow the CPU below the speed each game needs (learned from its frame rate).
+	/// </summary>
+	public bool LearnCpuFloor { get; set; } = true;
+
+	/// <summary>
+	/// Memory speeds the NVIDIA driver offers (MHz), remembered so the choices are there while the GPU sleeps.
+	/// </summary>
+	public List<int> GpuMemoryClocks { get; set; } = new();
+
+	/// <summary>
+	/// What the live graph shows: temp, cpu, gpu, power, fps.
+	/// </summary>
+	public List<string> GraphRows { get; set; } = ["temp", "power", "fps"];
+
+	/// <summary>
+	/// Window sections the user has collapsed.
+	/// </summary>
+	public List<string> CollapsedSections { get; set; } = new();
+
+	/// <summary>
 	/// Power plans' own minimum processor state and energy preference (AC, DC, AC, DC), to put back.
 	/// </summary>
 	public Dictionary<string, uint[]> CpuEfficiencyOriginals { get; set; } = new();
@@ -155,6 +190,7 @@ public class AeroSettings
 		nameof(CpuMaxMhzNormal), nameof(CpuMaxMhzGaming), nameof(GpuMaxMhzNormal), nameof(GpuMaxMhzGaming),
 		nameof(GpuTempTargetGaming), nameof(CpuTempTarget), nameof(GpuTempTargetNormal), nameof(CpuTempTargetNormal), nameof(AutoBalance), nameof(AutoBalanceThermalTarget),
 		nameof(BalancePriority), nameof(FrameRateCpuSaver), nameof(GpuClockOffset), nameof(CpuPowerSaving),
+		nameof(GpuMemMhzNormal), nameof(GpuMemMhzGaming), nameof(FrameRateTarget), nameof(LearnCpuFloor),
 		// Keyboard lighting
 		nameof(KeyboardEffect), nameof(KeyboardPresetColor), nameof(KeyboardSpeed), nameof(KeyboardDirection),
 		nameof(KeyboardColor1), nameof(KeyboardColor2), nameof(KeyboardGameKeysColor), nameof(KeyboardHighlightGameKeys),
@@ -219,8 +255,26 @@ public class AeroSettings
 		}
 
 		this.Profiles[0].Name = "Default";
+
+		// Settings added in a later version: every profile starts with their default, rather than whatever the
+		// profile in use happened to have when switching to it.
+		JsonObject defaults = new AeroSettings().CaptureProfile();
 		foreach (SettingsProfile p in this.Profiles)
+		{
 			p.Apps ??= new();
+			if (p.Settings == null)
+				continue;
+			foreach (KeyValuePair<string, JsonNode> d in defaults)
+			{
+				if (!p.Settings.ContainsKey(d.Key))
+					p.Settings[d.Key] = d.Value?.DeepClone();
+			}
+		}
+
+		this.GpuMemoryClocks ??= new();
+		this.CollapsedSections ??= new();
+		if (this.GraphRows == null || this.GraphRows.Count == 0)
+			this.GraphRows = ["temp", "power", "fps"];
 
 		if (this.ActiveProfile < 0 || this.ActiveProfile >= this.Profiles.Count)
 			this.ActiveProfile = 0;

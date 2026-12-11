@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
+using System.Linq;
 using System.Windows;
 using System.Windows.Forms;
 using AeroCtl.UI.SoftwareFan;
@@ -26,6 +27,8 @@ public partial class MainWindow : Window
 	{
 		this.Controller = controller;
 		this.InitializeComponent();
+		this.restoreSections();
+		this.restoreGraphRows();
 		this.updateThemeButton();
 		ThemeManager.ThemeChanged += this.onThemeChanged;
 	}
@@ -64,26 +67,127 @@ public partial class MainWindow : Window
 		((App)Application.Current).ExitApp();
 	}
 
-	private bool narrowLayout;
+	private int columns;
 
 	/// <summary>
-	/// Two columns when there's room, one column when the window is narrow.
+	/// Three columns when there's room, two when the window is narrower, one when it's narrow. Sections keep their
+	/// order; the tall "Performance limits" gets a column of its own when there are three.
 	/// </summary>
 	private void onContentSizeChanged(object sender, SizeChangedEventArgs e)
 	{
-		bool narrow = e.NewSize.Width < 860;
-		if (narrow == this.narrowLayout)
+		int n = e.NewSize.Width >= 1500 ? 3 : e.NewSize.Width >= 820 ? 2 : 1;
+		if (n == this.columns)
 			return;
 
-		this.narrowLayout = narrow;
-		System.Windows.Controls.Grid.SetColumnSpan(this.TopLeft, narrow ? 2 : 1);
-		System.Windows.Controls.Grid.SetRow(this.TopRight, narrow ? 1 : 0);
-		System.Windows.Controls.Grid.SetColumn(this.TopRight, narrow ? 0 : 1);
-		System.Windows.Controls.Grid.SetColumnSpan(this.TopRight, narrow ? 2 : 1);
-		System.Windows.Controls.Grid.SetColumnSpan(this.LeftPanel, narrow ? 2 : 1);
-		System.Windows.Controls.Grid.SetRow(this.RightPanel, narrow ? 1 : 0);
-		System.Windows.Controls.Grid.SetColumn(this.RightPanel, narrow ? 0 : 1);
-		System.Windows.Controls.Grid.SetColumnSpan(this.RightPanel, narrow ? 2 : 1);
+		this.columns = n;
+		FrameworkElement[][] page = n switch
+		{
+			3 => [[this.SecPerf], [this.SecFans, this.SecGame, this.SecBattery], [this.SecSummary, this.SecKeyboard, this.SecDisplay]],
+			2 => [[this.SecPerf, this.SecGame, this.SecBattery], [this.SecFans, this.SecSummary, this.SecKeyboard, this.SecDisplay], []],
+			_ => [[this.SecPerf, this.SecSummary, this.SecFans, this.SecGame, this.SecKeyboard, this.SecDisplay, this.SecBattery], [], []],
+		};
+		FrameworkElement[][] bottom = n switch
+		{
+			3 => [[this.SecStatus], [this.SecGraph], [this.SecSystem]],
+			2 => [[this.SecStatus], [this.SecGraph, this.SecSystem], []],
+			_ => [[this.SecStatus, this.SecGraph, this.SecSystem], [], []],
+		};
+
+		place([this.Col0, this.Col1, this.Col2], [this.Col0Def, this.Col1Def, this.Col2Def], page, n);
+		place([this.BCol0, this.BCol1, this.BCol2], [this.BCol0Def, this.BCol1Def, this.BCol2Def], bottom, n);
+
+		// With three columns, "Performance limits" needs room for its table of drop-downs.
+		this.Col0Def.MinWidth = n == 3 ? 680 : 0;
+	}
+
+	private static void place(System.Windows.Controls.StackPanel[] panels, System.Windows.Controls.ColumnDefinition[] defs,
+		FrameworkElement[][] layout, int count)
+	{
+		foreach (System.Windows.Controls.StackPanel panel in panels)
+			panel.Children.Clear();
+
+		for (int i = 0; i < panels.Length; i++)
+		{
+			foreach (FrameworkElement section in layout[i])
+				panels[i].Children.Add(section);
+			defs[i].Width = i < count ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+		}
+	}
+
+	/// <summary>
+	/// Sections the user folded up stay folded (remembered for all profiles).
+	/// </summary>
+	private void restoreSections()
+	{
+		List<string> collapsed = AeroSettings.Default.CollapsedSections ??= new();
+		foreach (System.Windows.Controls.Expander section in new[]
+		         {
+			         this.SecPerf, this.SecFans, this.SecGame, this.SecBattery, this.SecSummary, this.SecKeyboard, this.SecDisplay,
+			         this.SecStatus, this.SecGraph, this.SecSystem,
+		         })
+		{
+			section.IsExpanded = !collapsed.Contains(section.Name);
+			section.Expanded += this.onSectionToggled;
+			section.Collapsed += this.onSectionToggled;
+		}
+	}
+
+	private void onSectionToggled(object sender, RoutedEventArgs e)
+	{
+		if (sender is not System.Windows.Controls.Expander section || !ReferenceEquals(e.OriginalSource, section))
+			return;
+
+		List<string> collapsed = AeroSettings.Default.CollapsedSections ??= new();
+		collapsed.Remove(section.Name);
+		if (!section.IsExpanded)
+			collapsed.Add(section.Name);
+		AeroSettings.Save();
+	}
+
+	private bool restoringGraph;
+
+	/// <summary>
+	/// Ticks the charts the user picked last time (shared by all profiles).
+	/// </summary>
+	private void restoreGraphRows()
+	{
+		this.restoringGraph = true;
+		List<string> rows = AeroSettings.Default.GraphRows;
+		foreach (System.Windows.Controls.CheckBox box in this.GraphToggles.Children.OfType<System.Windows.Controls.CheckBox>())
+			box.IsChecked = rows.Contains(box.Tag as string);
+		this.Graph.Rows = rows;
+		this.restoringGraph = false;
+	}
+
+	private void onGraphToggled(object sender, RoutedEventArgs e)
+	{
+		if (this.restoringGraph || this.Graph == null)
+			return;
+
+		List<string> rows = this.GraphToggles.Children.OfType<System.Windows.Controls.CheckBox>()
+			.Where(b => b.IsChecked == true).Select(b => b.Tag as string).ToList();
+
+		// At least one chart.
+		if (rows.Count == 0 && sender is System.Windows.Controls.CheckBox last)
+		{
+			this.restoringGraph = true;
+			last.IsChecked = true;
+			this.restoringGraph = false;
+			return;
+		}
+
+		this.Graph.Rows = rows;
+		AeroSettings.Default.GraphRows = rows;
+		AeroSettings.Save();
+	}
+
+	private void onForgetCpuFloorClicked(object sender, RoutedEventArgs e)
+	{
+		MessageBoxResult answer = MessageBox.Show(this,
+			"Forget what AeroCtl learned about the CPU speed these games need? It starts learning again from the next game.",
+			"Learned CPU floor", MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel);
+		if (answer == MessageBoxResult.OK)
+			this.Controller.ForgetCpuFloor();
 	}
 
 	private static string pickColor(string current)
@@ -337,12 +441,13 @@ public partial class MainWindow : Window
 		}
 	}
 
-	private void editCurve(FanConfig current, Action<FanConfig> apply)
+	private void editCurve(FanConfig current, Action<FanConfig> apply, Action<FanCurveEditor> addPresets = null)
 	{
 		FanConfig cfg = new FanConfig(current);
 		List<FanPoint> curve = [..cfg.Curve];
 		FanCurveEditor editor = new FanCurveEditor(curve, FanCurveKind.Linear);
 		editor.Owner = this;
+		addPresets?.Invoke(editor);
 		editor.CurveApplied += (_, _) =>
 		{
 			cfg.Curve = [..curve];
@@ -361,55 +466,41 @@ public partial class MainWindow : Window
 			apply(cfg);
 	}
 
-	// Desktop (not gaming) software curve.
+	// Desktop (not gaming) software curve, with the quiet preset.
 	private void onEditSwCurveClicked(object sender, RoutedEventArgs e) =>
-		this.editCurve(this.Controller.DesktopFanConfig, c => this.Controller.DesktopFanConfig = c);
+		this.editCurve(this.Controller.DesktopFanConfig, c => this.Controller.DesktopFanConfig = c,
+			editor => editor.AddPreset("Quiet (fans off)",
+				"Fans off until the CPU or GPU passes about 55 °C, then a slow, gentle ramp.",
+				"When you're not gaming, the fans will use AeroCtl's quiet curve: they stay off until the CPU or GPU passes " +
+				"about 55 °C, then start slowly and only speed up gently. Once on, they keep running until things have " +
+				"cooled down a bit, so they don't keep switching on and off. The full-speed guards still protect the CPU " +
+				"and GPU.\n\nThis replaces your current desktop curve and its settings, and switches the normal fan profile to " +
+				"'Custom (software)'. Continue?",
+				() =>
+				{
+					this.Controller.DesktopFanConfig = FanConfig.CreateQuietPreset();
+					this.Controller.FanProfile = FanProfile.Software;
+				}));
 
 	private void onEditSwConfigClicked(object sender, RoutedEventArgs e) =>
 		this.editConfig(this.Controller.DesktopFanConfig, c => this.Controller.DesktopFanConfig = c);
 
-	// Gaming software curve.
+	// Gaming software curve, with the anti-throttle preset.
 	private void onEditGameCurveClicked(object sender, RoutedEventArgs e) =>
-		this.editCurve(this.Controller.SoftwareFanConfig, c => this.Controller.SoftwareFanConfig = c);
+		this.editCurve(this.Controller.SoftwareFanConfig, c => this.Controller.SoftwareFanConfig = c,
+			editor => editor.AddPreset("Anti-throttle",
+				"A curve tuned against throttling: ramps up early, reacts to how fast the temperature is rising, and goes to full speed before the CPU or GPU hits its limit.",
+				"Games will use the software fan with the anti-throttle curve: the fans ramp up early, react to how fast " +
+				"the temperature is rising, and go to full speed before the CPU or GPU reaches its limit.\n\n" +
+				"This replaces your current gaming curve and its settings. Continue?",
+				() =>
+				{
+					this.Controller.SoftwareFanConfig = FanConfig.CreateAntiThrottlePreset();
+					this.Controller.GameFanProfile = FanProfile.Software;
+				}));
 
 	private void onEditGameConfigClicked(object sender, RoutedEventArgs e) =>
 		this.editConfig(this.Controller.SoftwareFanConfig, c => this.Controller.SoftwareFanConfig = c);
-
-	private void onQuietPresetClicked(object sender, RoutedEventArgs e)
-	{
-		MessageBoxResult result = MessageBox.Show(
-			"When you're not gaming, the fans will use AeroCtl's quiet curve: they stay off until the CPU or GPU passes " +
-			"about 55 °C, then start slowly and only speed up gently. Once on, they keep running until things have " +
-			"cooled down a bit, so they don't keep switching on and off. The full-speed guards still protect the CPU " +
-			"and GPU.\n\nThis replaces your current desktop curve and switches the normal fan profile to " +
-			"'Custom (software)'. Continue?",
-			"Quiet fans",
-			MessageBoxButton.YesNo,
-			MessageBoxImage.Question);
-
-		if (result != MessageBoxResult.Yes)
-			return;
-
-		this.Controller.DesktopFanConfig = FanConfig.CreateQuietPreset();
-		this.Controller.FanProfile = FanProfile.Software;
-	}
-
-	private void onAntiThrottleGameClicked(object sender, RoutedEventArgs e)
-	{
-		MessageBoxResult result = MessageBox.Show(
-			"Games will use the software fan with the anti-throttle curve: the fans ramp up early, react to how fast " +
-			"the temperature is rising, and go to full speed before the CPU or GPU reaches its limit.\n\n" +
-			"This replaces your current gaming curve and settings. Continue?",
-			"Anti-throttle fans",
-			MessageBoxButton.YesNo,
-			MessageBoxImage.Question);
-
-		if (result != MessageBoxResult.Yes)
-			return;
-
-		this.Controller.SoftwareFanConfig = FanConfig.CreateAntiThrottlePreset();
-		this.Controller.GameFanProfile = FanProfile.Software;
-	}
 
 	private void onOpenLogFolderClicked(object sender, RoutedEventArgs e)
 	{
