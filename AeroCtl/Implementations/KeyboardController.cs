@@ -222,7 +222,37 @@ public class KeyboardController : IKeyboardController, IDisposable
 				case 0x84000004: // Max fan.
 					this.fnKeyPressed?.Invoke(this, new FnKeyEventArgs(FnKey.ToggleFan));
 					return;
+
+				case 0x83000004: // Webcam on/off.
+					this.fnKeyPressed?.Invoke(this, new FnKeyEventArgs(FnKey.ToggleCamera));
+					return;
 			}
+
+			uint message = e.data.keyboard.Message;
+
+			// Keyboard backlight (Fn + Space), with the brightness the keyboard switched to: 0 (off), 0x19 or 0x32.
+			// (Gigabyte's own on-screen display reads the same reports.)
+			if ((message & 0xFF00FFFF) == 0x00000104)
+			{
+				int brightness = (int)((message >> 16) & 0xFF);
+				int level = brightness == 0 ? 0 : brightness < 0x26 ? 1 : 2;
+				this.fnKeyPressed?.Invoke(this, new FnKeyEventArgs(FnKey.KeyboardBacklight, level));
+				return;
+			}
+
+			// Volume keys (mute, down, up; pressed and released): Windows handles those and shows its own pop-up.
+			if ((message & 0xFF00FFFF) is 0x85000004 or 0x86000004 or 0x87000004)
+				return;
+
+			// The same as a level (0, 1, 2), as other models send it.
+			if ((message & 0x00FFFFFF) == 0x00020904)
+			{
+				this.fnKeyPressed?.Invoke(this, new FnKeyEventArgs(FnKey.KeyboardBacklight, (int)Math.Min(2, message >> 24)));
+				return;
+			}
+
+			this.fnKeyPressed?.Invoke(this, new FnKeyEventArgs(FnKey.Unknown, unchecked((int)message)));
+			return;
 		}
 
 		Debug.WriteLine($"Unhandled raw input: dwType={e.header.dwType} MakeCode={e.data.keyboard.MakeCode} Flags={e.data.keyboard.Flags:X4} VKey={e.data.keyboard.VKey:X2} Message={e.data.keyboard.Message:X8} Extra={e.data.keyboard.ExtraInformation}");

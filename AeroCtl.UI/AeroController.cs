@@ -1708,6 +1708,11 @@ public partial class AeroController : INotifyPropertyChanged
 		_ => profile.ToString(),
 	};
 
+	/// <summary>
+	/// A fan profile's name as the window shows it.
+	/// </summary>
+	public static string FanProfileName(FanProfile profile) => profile == FanProfile.Fixed ? "Fixed speed" : describeProfile(profile);
+
 	private void onGameStateChanged()
 	{
 		this.OnPropertyChanged(nameof(this.GameModeActive));
@@ -3419,12 +3424,122 @@ public partial class AeroController : INotifyPropertyChanged
 		}
 	}
 
+	public static IReadOnlyList<LimitChoice> KeyboardBrightnessChoices { get; } =
+	[
+		new(0, "Off"),
+		new(1, "Low"),
+		new(2, "High"),
+	];
+
+	private int keyboardBrightness = -1; // The profile's level (-1 = none chosen yet: as the keyboard has it).
+	private int keyboardLevelNow = -1;   // The level the keyboard has (read from it).
+	private DateTime keyboardLevelReadAt = DateTime.MinValue;
+
+	/// <summary>
+	/// Keyboard backlight level: 0 = off, 1 = low, 2 = high. Fn + Space changes it too (and it's remembered in the
+	/// profile in use).
+	/// </summary>
+	public int KeyboardBrightness
+	{
+		get => this.keyboardBrightness >= 0 ? this.keyboardBrightness : this.keyboardLevelNow;
+		set
+		{
+			value = Math.Clamp(value, 0, 2);
+			if (value == this.keyboardBrightness)
+				return;
+			this.keyboardBrightness = value;
+			this.OnPropertyChanged();
+			if (!this.loading)
+				AeroLog.Write($"Keyboard backlight set to {KeyboardBrightnessChoices[value].Label.ToLowerInvariant()}");
+			this.saveKeyboard();
+		}
+	}
+
+	/// <summary>
+	/// Fn + Space was pressed: remembers the new level in the profile and applies it (in case the keyboard didn't
+	/// itself). Returns the level.
+	/// </summary>
+	public async Task<int> KeyboardBacklightKeyAsync(int level)
+	{
+		level = Math.Clamp(level, 0, 2);
+		this.keyboardLevelNow = level;
+		if (this.keyboardBrightness != level)
+		{
+			this.keyboardBrightness = level;
+			this.saveKeyboard();
+		}
+
+		this.OnPropertyChanged(nameof(this.KeyboardBrightness));
+		await this.updateKeyboardAsync();
+		return level;
+	}
+
+	private bool fnKeyPopups = true;
+
+	/// <summary>
+	/// Show a pop-up when an Fn key changes something (screen or keyboard brightness, fans, Wi-Fi, ...).
+	/// </summary>
+	public bool FnKeyPopups
+	{
+		get => this.fnKeyPopups;
+		set
+		{
+			if (value == this.fnKeyPopups)
+				return;
+			this.fnKeyPopups = value;
+			this.OnPropertyChanged();
+			if (!this.loading)
+			{
+				AeroSettings.Default.FnKeyPopups = value;
+				AeroSettings.Save();
+			}
+		}
+	}
+
+	private bool gigabyteOsdRunning;
+	private DateTime gigabyteOsdCheckedAt = DateTime.MinValue;
+
+	/// <summary>
+	/// Whether Gigabyte Control Center's own pop-up program (OSDwindow.exe) is running, so both would show.
+	/// </summary>
+	public bool GigabyteOsdRunning
+	{
+		get => this.gigabyteOsdRunning;
+		private set
+		{
+			if (value == this.gigabyteOsdRunning)
+				return;
+			this.gigabyteOsdRunning = value;
+			this.OnPropertyChanged();
+		}
+	}
+
+	private void checkGigabyteOsd()
+	{
+		DateTime now = DateTime.UtcNow;
+		if (now - this.gigabyteOsdCheckedAt < TimeSpan.FromSeconds(30))
+			return;
+		this.gigabyteOsdCheckedAt = now;
+		try
+		{
+			System.Diagnostics.Process[] p = System.Diagnostics.Process.GetProcessesByName("OSDwindow");
+			this.GigabyteOsdRunning = p.Length > 0;
+			foreach (System.Diagnostics.Process x in p)
+				x.Dispose();
+		}
+		catch (Exception)
+		{
+			// Ignore.
+		}
+	}
+
 	private void saveKeyboard()
 	{
 		if (this.loading)
 			return;
 
 		AeroSettings s = AeroSettings.Default;
+		s.KeyboardBrightness = this.keyboardBrightness;
 		s.KeyboardEffect = this.keyboardEffect;
 		s.KeyboardPresetColor = (int)this.keyboardPresetColor;
 		s.KeyboardSpeed = this.keyboardSpeed;
@@ -3441,14 +3556,38 @@ public partial class AeroController : INotifyPropertyChanged
 	/// </summary>
 	public void InvalidateKeyboard() => this.keyboard.Invalidate();
 
-	private async Task updateKeyboardAsync()
+	private async Task updateKeyboardAsync(bool readLevel = false)
 	{
 		KeyboardLightingSettings settings = new(
 			this.keyboardEffect, this.keyboardPresetColor, this.keyboardSpeed, this.keyboardDirection,
-			this.keyboardColor1, this.keyboardColor2, this.keyboardHighlightGameKeys, this.keyboardGameKeysColor);
+			this.keyboardColor1, this.keyboardColor2, this.keyboardHighlightGameKeys, this.keyboardGameKeysColor,
+			this.keyboardBrightness);
 
 		await this.keyboard.ApplyAsync(settings, Math.Max(this.CpuTemperature, this.GpuTemperature), this.gameWatcher.IsActive);
 		this.KeyboardStatus = this.keyboard.Error;
+
+		// While the window is open, check now and then what the keyboard has (in case Fn + Space changed it without
+		// AeroCtl hearing about it), so the drop-down shows the truth.
+		if (readLevel && this.Aero.Keyboard.Rgb != null && DateTime.UtcNow - this.keyboardLevelReadAt > TimeSpan.FromSeconds(5))
+		{
+			this.keyboardLevelReadAt = DateTime.UtcNow;
+			await this.keyboard.ReadLevelAsync();
+		}
+
+		int now = this.keyboard.Level ?? -1;
+		if (now != this.keyboardLevelNow)
+		{
+			this.keyboardLevelNow = now;
+
+			// Changed on the keyboard (Fn + Space): remember it in the profile.
+			if (now >= 0 && this.keyboardBrightness >= 0 && now != this.keyboardBrightness)
+			{
+				this.keyboardBrightness = now;
+				this.saveKeyboard();
+			}
+
+			this.OnPropertyChanged(nameof(this.KeyboardBrightness));
+		}
 	}
 
 	#endregion
@@ -3723,6 +3862,9 @@ public partial class AeroController : INotifyPropertyChanged
 			this.KeyboardColor2 = s.KeyboardColor2;
 			this.KeyboardGameKeysColor = s.KeyboardGameKeysColor;
 			this.KeyboardHighlightGameKeys = s.KeyboardHighlightGameKeys;
+			this.keyboardBrightness = s.KeyboardBrightness is >= 0 and <= 2 ? s.KeyboardBrightness : -1;
+			this.OnPropertyChanged(nameof(this.KeyboardBrightness));
+			this.FnKeyPopups = s.FnKeyPopups;
 			this.GpuMemMhzNormal = Math.Max(0, s.GpuMemMhzNormal);
 			this.GpuMemMhzGaming = Math.Max(0, s.GpuMemMhzGaming);
 			this.FrameRateTarget = Math.Max(0, s.FrameRateTarget);
@@ -3995,7 +4137,9 @@ public partial class AeroController : INotifyPropertyChanged
 
 			await this.updateGpuOffsetAsync();
 			await this.updateLimitsAsync(gpuLimit, gpuLimitInUse);
-			await this.updateKeyboardAsync();
+			await this.updateKeyboardAsync(mode >= UpdateMode.Normal);
+			if (mode >= UpdateMode.Normal)
+				this.checkGigabyteOsd();
 
 			this.SoftwareFanStatus = this.swFanController?.Status;
 			this.OnPropertyChanged(nameof(this.GameModeSummary));

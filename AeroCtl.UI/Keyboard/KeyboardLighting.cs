@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace AeroCtl.UI.Lighting;
@@ -96,7 +97,22 @@ public sealed class KeyboardLighting
 	private static readonly int[] gameKeys = [21, 14, 20, 26, 91, 90, 84, 96];
 
 	private readonly Func<IRgbController> getController;
+	private readonly SemaphoreSlim gate = new(1, 1); // One conversation with the keyboard at a time.
 	private string applied;
+
+	/// <summary>
+	/// The keyboard firmware's brightness for each backlight level (off, low, high), as Fn + Space sets them.
+	/// </summary>
+	private static readonly int[] levelBrightness = [0, 0x19, 0x32];
+
+	public static int LevelToBrightness(int level) => levelBrightness[Math.Clamp(level, 0, 2)];
+
+	public static int BrightnessToLevel(int brightness) => brightness <= 0 ? 0 : brightness < 0x26 ? 1 : 2;
+
+	/// <summary>
+	/// The backlight level last read from (or sent to) the keyboard: 0 = off, 1 = low, 2 = high; null if not known.
+	/// </summary>
+	public int? Level { get; private set; }
 
 	public KeyboardLighting(Func<IRgbController> getController)
 	{
@@ -119,8 +135,45 @@ public sealed class KeyboardLighting
 	/// </summary>
 	public async Task ApplyAsync(KeyboardLightingSettings s, double temperature, bool gameActive)
 	{
+		await this.gate.WaitAsync();
+		try
+		{
+			await this.applyAsync(s, temperature, gameActive);
+		}
+		finally
+		{
+			this.gate.Release();
+		}
+	}
+
+	/// <summary>
+	/// Reads the backlight level from the keyboard (see <see cref="Level"/>).
+	/// </summary>
+	public async Task<int?> ReadLevelAsync()
+	{
+		await this.gate.WaitAsync();
+		try
+		{
+			IRgbController rgb = this.getController();
+			if (rgb == null)
+				return null;
+			this.Level = BrightnessToLevel((await rgb.GetEffectAsync()).Brightness);
+			return this.Level;
+		}
+		catch (Exception ex) when (ex is Win32Exception or IOException or InvalidOperationException)
+		{
+			return null;
+		}
+		finally
+		{
+			this.gate.Release();
+		}
+	}
+
+	private async Task applyAsync(KeyboardLightingSettings s, double temperature, bool gameActive)
+	{
 		KeyboardEffectChoice choice = Find(s.Effect);
-		if (choice.Id == LeaveId)
+		if (choice.Id == LeaveId && s.Brightness < 0)
 		{
 			this.applied = LeaveId;
 			return;
@@ -145,16 +198,33 @@ public sealed class KeyboardLighting
 
 		bool highlight = choice.IsCustom && s.HighlightGameKeys && gameActive;
 		int tempStep = choice.Id == TemperatureId ? (int)Math.Round(temperature / 2.0) : 0;
-		string state = string.Join("|", choice.Id, s.PresetColor, s.Speed, s.Direction, s.Color1, s.Color2, highlight, s.GameKeysColor, tempStep);
+		string state = string.Join("|", choice.Id, s.PresetColor, s.Speed, s.Direction, s.Color1, s.Color2, highlight, s.GameKeysColor, tempStep, s.Brightness);
 		if (state == this.applied)
 			return;
 
 		try
 		{
-			// Keep the brightness the user set with Fn + Space.
-			int brightness = (await rgb.GetEffectAsync()).Brightness;
+			// The profile's backlight level, or (if it has none yet) the one the user set with Fn + Space.
+			RgbEffect current = await rgb.GetEffectAsync();
+			int brightness = s.Brightness >= 0 ? LevelToBrightness(s.Brightness) : current.Brightness;
+			this.Level = BrightnessToLevel(brightness);
 
-			if (choice.Id == OffId)
+			if (choice.Id == LeaveId)
+			{
+				// Only the brightness: the effect stays as it is.
+				if (current.Brightness != brightness)
+				{
+					await rgb.SetEffectAsync(new RgbEffect
+					{
+						Type = current.Type,
+						Speed = current.Speed,
+						Color = current.Color,
+						Direction = current.Direction,
+						Brightness = brightness,
+					});
+				}
+			}
+			else if (choice.Id == OffId)
 			{
 				// Every key black. (The firmware's static effect with its "black" colour left the keys lit.)
 				byte[] image = new byte[512];
@@ -299,6 +369,7 @@ public sealed class KeyboardLighting
 /// <summary>
 /// The keyboard lighting settings AeroCtl applies.
 /// </summary>
+/// <param name="Brightness">Backlight level: 0 = off, 1 = low, 2 = high, -1 = leave it as the keyboard has it.</param>
 public sealed record KeyboardLightingSettings(
 	string Effect,
 	RgbEffectColor PresetColor,
@@ -307,4 +378,5 @@ public sealed record KeyboardLightingSettings(
 	string Color1,
 	string Color2,
 	bool HighlightGameKeys,
-	string GameKeysColor);
+	string GameKeysColor,
+	int Brightness = -1);

@@ -194,6 +194,7 @@ public class AeroSettings
 		// Keyboard lighting
 		nameof(KeyboardEffect), nameof(KeyboardPresetColor), nameof(KeyboardSpeed), nameof(KeyboardDirection),
 		nameof(KeyboardColor1), nameof(KeyboardColor2), nameof(KeyboardGameKeysColor), nameof(KeyboardHighlightGameKeys),
+		nameof(KeyboardBrightness),
 	];
 
 	private static readonly PropertyInfo[] profileProperties =
@@ -292,6 +293,16 @@ public class AeroSettings
 	public string KeyboardColor2 { get; set; } = "#FF2878";
 	public string KeyboardGameKeysColor { get; set; } = "#FF5000";
 	public bool KeyboardHighlightGameKeys { get; set; } = true;
+
+	/// <summary>
+	/// Keyboard backlight level: 0 = off, 1 = low, 2 = high, -1 = as the keyboard has it (set with Fn + Space).
+	/// </summary>
+	public int KeyboardBrightness { get; set; } = -1;
+
+	/// <summary>
+	/// Show a pop-up when an Fn key changes something (screen or keyboard brightness, fans, Wi-Fi, ...).
+	/// </summary>
+	public bool FnKeyPopups { get; set; } = true;
 
 	/// <summary>
 	/// Whether the "still running in the tray" hint was shown.

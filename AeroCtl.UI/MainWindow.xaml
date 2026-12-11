@@ -753,6 +753,7 @@
 												<RowDefinition Height="Auto" />
 												<RowDefinition Height="Auto" />
 												<RowDefinition Height="Auto" />
+												<RowDefinition Height="Auto" />
 											</Grid.RowDefinitions>
 
 											<TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource FieldLabel}">Effect</TextBlock>
@@ -760,16 +761,22 @@
 											          ItemTemplate="{StaticResource KeyboardEffectItem}" MaxDropDownHeight="420"
 											          SelectedValuePath="Id" SelectedValue="{Binding Controller.KeyboardEffect}" />
 
-											<TextBlock Grid.Row="1" Grid.Column="0" Style="{StaticResource FieldLabel}"
-											           Visibility="{Binding Path=Controller.KeyboardChoice.UsesPresetColor, Converter={StaticResource BoolVisConv}}">Colour</TextBlock>
+											<TextBlock Grid.Row="1" Grid.Column="0" Style="{StaticResource FieldLabel}">Backlight</TextBlock>
 											<ComboBox Grid.Row="1" Grid.Column="1" HorizontalAlignment="Left" MinWidth="140"
+											          ItemsSource="{x:Static local:AeroController.KeyboardBrightnessChoices}" DisplayMemberPath="Label"
+											          SelectedValuePath="Value" SelectedValue="{Binding Controller.KeyboardBrightness}"
+											          ToolTip="How bright the keyboard is. Fn + Space switches between these too, and each profile remembers its own." />
+
+											<TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource FieldLabel}"
+											           Visibility="{Binding Path=Controller.KeyboardChoice.UsesPresetColor, Converter={StaticResource BoolVisConv}}">Colour</TextBlock>
+											<ComboBox Grid.Row="2" Grid.Column="1" HorizontalAlignment="Left" MinWidth="140"
 											          Visibility="{Binding Path=Controller.KeyboardChoice.UsesPresetColor, Converter={StaticResource BoolVisConv}}"
 											          ItemsSource="{x:Static local:AeroController.KeyboardPresetColors}" DisplayMemberPath="Label"
 											          SelectedValuePath="Value" SelectedValue="{Binding Controller.KeyboardPresetColor}" />
 
-											<TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource FieldLabel}"
+											<TextBlock Grid.Row="3" Grid.Column="0" Style="{StaticResource FieldLabel}"
 											           Visibility="{Binding Path=Controller.KeyboardChoice.HasColor1, Converter={StaticResource BoolVisConv}}">Colours</TextBlock>
-											<StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal"
+											<StackPanel Grid.Row="3" Grid.Column="1" Orientation="Horizontal"
 											            Visibility="{Binding Path=Controller.KeyboardChoice.HasColor1, Converter={StaticResource BoolVisConv}}">
 												<Button Click="onKeyboardColor1Clicked" Padding="4" ToolTip="Pick a colour">
 													<Border Width="44" Height="14" CornerRadius="2" Background="{Binding Path=Controller.KeyboardColor1Brush, Mode=OneWay}" />
@@ -780,9 +787,9 @@
 												</Button>
 											</StackPanel>
 
-											<TextBlock Grid.Row="3" Grid.Column="0" Style="{StaticResource FieldLabel}"
+											<TextBlock Grid.Row="4" Grid.Column="0" Style="{StaticResource FieldLabel}"
 											           Visibility="{Binding Path=Controller.KeyboardChoice.UsesSpeed, Converter={StaticResource BoolVisConv}}">Speed</TextBlock>
-											<DockPanel Grid.Row="3" Grid.Column="1"
+											<DockPanel Grid.Row="4" Grid.Column="1"
 											           Visibility="{Binding Path=Controller.KeyboardChoice.UsesSpeed, Converter={StaticResource BoolVisConv}}">
 												<TextBlock DockPanel.Dock="Right" Width="30" TextAlignment="Right" VerticalAlignment="Center"
 												           Text="{Binding Path=Controller.KeyboardSpeed, Mode=OneWay}" />
@@ -790,9 +797,9 @@
 												        Value="{Binding Path=Controller.KeyboardSpeed}" />
 											</DockPanel>
 
-											<TextBlock Grid.Row="4" Grid.Column="0" Style="{StaticResource FieldLabel}"
+											<TextBlock Grid.Row="5" Grid.Column="0" Style="{StaticResource FieldLabel}"
 											           Visibility="{Binding Path=Controller.KeyboardChoice.UsesDirection, Converter={StaticResource BoolVisConv}}">Direction</TextBlock>
-											<ComboBox Grid.Row="4" Grid.Column="1" HorizontalAlignment="Left" MinWidth="140"
+											<ComboBox Grid.Row="5" Grid.Column="1" HorizontalAlignment="Left" MinWidth="140"
 											          Visibility="{Binding Path=Controller.KeyboardChoice.UsesDirection, Converter={StaticResource BoolVisConv}}"
 											          ItemsSource="{x:Static local:AeroController.KeyboardDirections}" DisplayMemberPath="Label"
 											          SelectedValuePath="Value" SelectedValue="{Binding Controller.KeyboardDirection}" />
@@ -810,7 +817,7 @@
 										</StackPanel>
 
 										<TextBlock Margin="0 6 0 0" Style="{StaticResource DimText}">
-											Brightness: Fn + Space. Effects marked G run on the keyboard itself; the others are drawn key by key by AeroCtl.
+											Effects marked G run on the keyboard itself; the others are drawn key by key by AeroCtl.
 										</TextBlock>
 										<TextBlock Margin="0 4 0 0" TextWrapping="Wrap" Foreground="{DynamicResource Theme.Warn}"
 										           Text="{Binding Path=Controller.KeyboardStatus, Mode=OneWay}"
@@ -1015,8 +1022,16 @@
 											<CheckBox IsChecked="{Binding Controller.StartMinimized}" ToolTip="Start AeroCtl hidden in the tray.">
 												Start in the tray
 											</CheckBox>
+											<CheckBox IsChecked="{Binding Controller.FnKeyPopups}"
+											          ToolTip="A small pop-up at the bottom of the screen when an Fn key changes something: screen and keyboard brightness, fans, Wi-Fi, touchpad, camera.">
+												Fn key pop-ups
+											</CheckBox>
 										</StackPanel>
 									</WrapPanel>
+									<TextBlock Margin="0 2 0 4" Style="{StaticResource DimText}"
+									           Visibility="{Binding Path=Controller.GigabyteOsdRunning, Mode=OneWay, Converter={StaticResource BoolVisConv}}">
+										Gigabyte Control Center's own pop-ups (OSDwindow.exe) are running too, so you'll see both. Untick Fn key pop-ups, or uninstall Control Center.
+									</TextBlock>
 
 									<Separator />
 

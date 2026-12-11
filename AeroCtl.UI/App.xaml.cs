@@ -1,10 +1,12 @@
 ﻿using System;
 using System.ComponentModel;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
 using System.Linq;
+using System.Management;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
@@ -28,7 +30,7 @@ public partial class App
 	/// <summary>
 	/// AeroCtl Plus's version (shown in the window and the events log; the setup has its own copy in AeroCtlPlus.nsi).
 	/// </summary>
-	public const string Version = "1.2";
+	public const string Version = "1.3";
 
 	private const int notificationTimeout = 3000;
 	private const string messengerName = "AeroCtl.Messenger";
@@ -58,6 +60,12 @@ public partial class App
 
 	private readonly object windowLock;
 	private MainWindow window;
+
+	// Fn key pop-ups.
+	private OsdWindow osd;
+	private ManagementEventWatcher gigabyteEvents;
+	private readonly HashSet<string> loggedKeys = new();
+	private (int Level, DateTime At) lastBacklight = (-1, DateTime.MinValue);
 	private Mutex singleInstanceMutex;
 
 	public App()
@@ -191,6 +199,7 @@ public partial class App
 
 		// Handle Fn key events.
 		this.aero.Keyboard.FnKeyPressed += (_, e2) => { this.Dispatcher.InvokeAsync(() => this.handleFnKey(e2)); };
+		this.startGigabyteEvents();
 		this.aero.Touchpad.EnabledChanged += (_, _) => { this.Dispatcher.InvokeAsync(() => this.onTouchpadEnabledChanged().AsTask()); };
 
 		// To re-apply fan profile after wake up:
@@ -206,27 +215,41 @@ public partial class App
 
 	private async Task handleFnKey(FnKeyEventArgs e)
 	{
+		bool popups = this.controller.FnKeyPopups;
 		switch (e.Key)
 		{
 			case FnKey.IncreaseBrightness:
-				this.aero.Display.Brightness = Math.Min(100, this.aero.Display.Brightness + 10);
-				await WindowsOsd.ShowBrightnessAsync();
-				break;
-
 			case FnKey.DecreaseBrightness:
-				this.aero.Display.Brightness = Math.Max(0, this.aero.Display.Brightness - 10);
-				await WindowsOsd.ShowBrightnessAsync();
+			{
+				int step = e.Key == FnKey.IncreaseBrightness ? 10 : -10;
+				int brightness = Math.Clamp(this.aero.Display.Brightness + step, 0, 100);
+				this.aero.Display.Brightness = brightness;
+				if (popups)
+					this.showOsd(new OsdMessage("brightness", "Brightness", $"{brightness}%", Level: brightness / 100.0));
+				else
+					await WindowsOsd.ShowBrightnessAsync();
+				break;
+			}
+
+			case FnKey.KeyboardBacklight:
+				await this.onKeyboardBacklight(e.Value);
 				break;
 
 			case FnKey.ToggleFan:
+			{
 				FanProfile fanProfile = this.controller.FanProfileAlt;
 				this.controller.FanProfileAlt = this.controller.FanProfile;
 				this.controller.FanProfile = fanProfile;
 
-				this.trayIcon.ShowBalloonTip(notificationTimeout, this.title, $"Fan profile switched to \"{fanProfile}\".", ToolTipIcon.Info);
+				if (popups)
+					this.showOsd(new OsdMessage("fan", "Fans", AeroController.FanProfileName(fanProfile)));
+				else
+					this.trayIcon.ShowBalloonTip(notificationTimeout, this.title, $"Fan profile switched to \"{fanProfile}\".", ToolTipIcon.Info);
 				break;
+			}
 
 			case FnKey.ToggleWifi:
+			{
 				bool? currentState = await this.aero.GetWifiEnabledAsync();
 				if (currentState == null)
 				{
@@ -236,13 +259,32 @@ public partial class App
 				{
 					bool newState = !currentState.Value;
 					await this.aero.SetWifiEnabledAsync(newState);
-					this.trayIcon.ShowBalloonTip(notificationTimeout, this.title, $"Wi-Fi {(newState ? "enabled" : "disabled")}.", ToolTipIcon.Info);
+					if (popups)
+						this.showOsd(new OsdMessage("wifi", "Wi-Fi", newState ? "On" : "Off", Off: !newState));
+					else
+						this.trayIcon.ShowBalloonTip(notificationTimeout, this.title, $"Wi-Fi {(newState ? "enabled" : "disabled")}.", ToolTipIcon.Info);
 				}
 
 				break;
+			}
+
+			case FnKey.ToggleCamera:
+			{
+				bool current = this.controller.CameraEnabled ?? await this.aero.GetCameraEnabledAsync();
+				this.controller.CameraEnabled = !current;
+				if (popups)
+					this.showOsd(new OsdMessage("camera", "Camera", !current ? "On" : "Off", Off: current));
+				break;
+			}
 
 			case FnKey.ToggleScreen:
 				await this.aero.Display.ToggleScreenAsync();
+				break;
+
+			case FnKey.Unknown:
+				// Note keys AeroCtl doesn't know yet (once each), to learn what other models send.
+				if (this.loggedKeys.Add($"key {e.Value:X8}"))
+					AeroLog.Write($"Fn key report 0x{e.Value:X8} (not used by AeroCtl)");
 				break;
 
 				//case FnKey.ToggleTouchpad:
@@ -253,10 +295,95 @@ public partial class App
 		}
 	}
 
+	/// <summary>
+	/// Fn + Space: the keyboard switched its backlight (heard from the keyboard itself or from Gigabyte's WMI event,
+	/// sometimes both).
+	/// </summary>
+	private async Task onKeyboardBacklight(int level)
+	{
+		DateTime now = DateTime.UtcNow;
+		if (level == this.lastBacklight.Level && now - this.lastBacklight.At < TimeSpan.FromMilliseconds(700))
+			return;
+		this.lastBacklight = (level, now);
+
+		level = await this.controller.KeyboardBacklightKeyAsync(level);
+		AeroLog.Write($"Keyboard backlight {AeroController.KeyboardBrightnessChoices[level].Label.ToLowerInvariant()} (Fn + Space)");
+		if (this.controller.FnKeyPopups)
+		{
+			this.showOsd(new OsdMessage("keyboard", "Keyboard backlight", AeroController.KeyboardBrightnessChoices[level].Label,
+				Steps: 2, Step: level, Off: level == 0));
+		}
+	}
+
+	/// <summary>
+	/// Listens to Gigabyte's ACPI WMI event, which some models use for the Fn keys (Gigabyte's own on-screen display
+	/// listens to it too). Not every laptop has it.
+	/// </summary>
+	private void startGigabyteEvents()
+	{
+		try
+		{
+			ManagementScope scope = new(@"root\WMI");
+			this.gigabyteEvents = new ManagementEventWatcher(scope, new WqlEventQuery("SELECT * FROM GB_WMIACPI_Event"));
+			this.gigabyteEvents.EventArrived += (_, ev) =>
+			{
+				if (ev.NewEvent?["EventDetail"] is byte[] { Length: >= 4 } detail)
+					this.Dispatcher.InvokeAsync(() => this.onGigabyteEvent(detail));
+			};
+			this.gigabyteEvents.Start();
+		}
+		catch (Exception ex)
+		{
+			this.gigabyteEvents?.Dispose();
+			this.gigabyteEvents = null;
+			Debug.WriteLine($"Gigabyte WMI events not available: {ex.Message}");
+		}
+	}
+
+	private async Task onGigabyteEvent(byte[] detail)
+	{
+		// As Gigabyte's on-screen display reads it: detail[1] says what changed, detail[0] the new value.
+		if (detail[1] == 0 && detail[0] <= 2)
+		{
+			await this.onKeyboardBacklight(detail[0]);
+			return;
+		}
+
+		// Others (screen brightness, fans) come from the keyboard too; note them once, to learn what other models send.
+		string key = "wmi " + BitConverter.ToString(detail, 0, 4);
+		if (this.loggedKeys.Add(key))
+			AeroLog.Write($"Gigabyte WMI event {BitConverter.ToString(detail, 0, 4)} (not used by AeroCtl)");
+	}
+
+	/// <summary>
+	/// Shows the Fn key pop-up.
+	/// </summary>
+	private void showOsd(OsdMessage message)
+	{
+		try
+		{
+			if (this.osd == null)
+			{
+				this.osd = new OsdWindow();
+				if (ReferenceEquals(this.MainWindow, this.osd))
+					this.MainWindow = null;
+			}
+
+			this.osd.ShowMessage(message);
+		}
+		catch (Exception ex)
+		{
+			Debug.WriteLine($"Pop-up failed: {ex.Message}");
+		}
+	}
+
 	private async ValueTask onTouchpadEnabledChanged()
 	{
 		bool touchPad = await this.aero.Touchpad.GetEnabledAsync();
-		this.trayIcon.ShowBalloonTip(notificationTimeout, this.title, $"Touchpad {(touchPad ? "enabled" : "disabled")}.", ToolTipIcon.Info);
+		if (this.controller.FnKeyPopups)
+			this.showOsd(new OsdMessage("touchpad", "Touchpad", touchPad ? "On" : "Off", Off: !touchPad));
+		else
+			this.trayIcon.ShowBalloonTip(notificationTimeout, this.title, $"Touchpad {(touchPad ? "enabled" : "disabled")}.", ToolTipIcon.Info);
 	}
 
 	private void showWindow()
@@ -324,6 +451,17 @@ public partial class App
 			bool resetFans = this.controller.FanProfile == FanProfile.Software;
 
 			// Unregister events (probably not necessary but whatever).
+			try
+			{
+				this.gigabyteEvents?.Stop();
+				this.gigabyteEvents?.Dispose();
+			}
+			catch (Exception)
+			{
+				// Ignore.
+			}
+
+			this.osd?.Close();
 			SystemEvents.SessionSwitch -= this.onSessionSwitch;
 			SystemEvents.PowerModeChanged -= this.onPowerModeChanged;
 
