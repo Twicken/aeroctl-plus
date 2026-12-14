@@ -41,16 +41,35 @@ public class P7GpuController : NvGpuController
 
 	public bool? PowerConfigSupported { get; private set; }
 
-	public async Task<bool> GetPowerConfigAsync()
+	/// <summary>
+	/// The firmware can set the power config (Control Center's GPU "Turbo", +10 W) but can't report it. On the
+	/// Aero 15 XC its read function points at a value that doesn't exist ("Generic failure"), while the write
+	/// works. A firmware without the function at all answers "Invalid object" instead.
+	/// </summary>
+	public bool PowerConfigWriteOnly { get; private set; }
+
+	/// <summary>
+	/// Reads the power config; null when the firmware can only set it (see <see cref="PowerConfigWriteOnly"/>).
+	/// </summary>
+	public async Task<bool?> GetPowerConfigAsync()
 	{
 		try
 		{
 			bool res = await this.wmi.InvokeGetAsync<byte>("GetNvPowerConfig") != 0;
 			this.PowerConfigSupported = true;
+			this.PowerConfigWriteOnly = false;
 			return res;
 		}
-		catch (ManagementException)
+		catch (ManagementException ex)
 		{
+			ManagementStatus code = (ex.InnerException as ManagementException)?.ErrorCode ?? ex.ErrorCode;
+			if (code == ManagementStatus.Failed && this.wmi.HasSetMethod("SetNvPowerConfig"))
+			{
+				this.PowerConfigSupported = true;
+				this.PowerConfigWriteOnly = true;
+				return null;
+			}
+
 			this.PowerConfigSupported = false;
 			return false;
 		}

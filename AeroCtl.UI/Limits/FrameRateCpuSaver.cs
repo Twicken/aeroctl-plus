@@ -36,6 +36,11 @@ public sealed class FrameRateCpuSaver
 	public int Cap => this.cap >= ceilingMhz ? 0 : this.cap;
 
 	/// <summary>
+	/// Where the time comes from (replaceable for replaying a performance log).
+	/// </summary>
+	public Func<DateTime> Clock { get; set; } = () => DateTime.UtcNow;
+
+	/// <summary>
 	/// Short explanation of what it's doing.
 	/// </summary>
 	public string Reason { get; private set; } = "";
@@ -53,6 +58,18 @@ public sealed class FrameRateCpuSaver
 	}
 
 	/// <summary>
+	/// Drops the limit (what was learned, and the wait before trying lower again, are kept): the game has turned
+	/// CPU-heavy with spare GPU capacity, so the CPU's speed matters more than its heat for now.
+	/// </summary>
+	public void Release()
+	{
+		this.cap = ceilingMhz;
+		this.heatSince = DateTime.MaxValue;
+		this.busySeconds = 0;
+		this.Reason = "";
+	}
+
+	/// <summary>
 	/// Call about once a second while gaming.
 	/// </summary>
 	/// <param name="gpuUse">GPU use (%).</param>
@@ -64,7 +81,7 @@ public sealed class FrameRateCpuSaver
 	/// is on) in a game where the GPU is the bottleneck.</param>
 	public void Update(double? gpuUse, double? busiestCore, double? cpuUse, double? cpuClock, int autoBalanceCap, bool gpuHeldByHeat)
 	{
-		DateTime now = DateTime.UtcNow;
+		DateTime now = this.Clock();
 		if (this.startedAt == DateTime.MinValue)
 			this.startedAt = now;
 

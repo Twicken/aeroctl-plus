@@ -6,6 +6,7 @@ using System.Linq;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using System.Windows;
 using AeroCtl.UI.SoftwareFan;
 
@@ -115,6 +116,21 @@ public class AeroSettings
 	public bool FrameRateCpuSaver { get; set; }
 
 	/// <summary>
+	/// 1.5's separate top speeds for auto balance (MHz, 0 = none). Only read, to move them into the "while gaming"
+	/// limits (see <see cref="mergeTopSpeeds"/>).
+	/// </summary>
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+	public int BalanceCpuMaxMhz { get; set; }
+
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+	public int BalanceGpuMaxMhz { get; set; }
+
+	/// <summary>
+	/// Whether the settings have been moved to "the 'while gaming' limits are auto balance's top speeds" (1.5.1).
+	/// </summary>
+	public bool GamingLimitsAreBalanceTops { get; set; }
+
+	/// <summary>
 	/// GPU memory speed cap (MHz, 0 = full speed) when no game is running.
 	/// </summary>
 	public int GpuMemMhzNormal { get; set; }
@@ -133,6 +149,12 @@ public class AeroSettings
 	/// With auto balance: don't slow the CPU below the speed each game needs (learned from its frame rate).
 	/// </summary>
 	public bool LearnCpuFloor { get; set; } = true;
+
+	/// <summary>
+	/// Control Center's GPU "Turbo": +10 W NVIDIA power limit. The firmware forgets it at every restart and (on the
+	/// Aero 15 XC) can't report it, so AeroCtl keeps the choice and sets it again each time it starts.
+	/// </summary>
+	public bool GpuTurbo { get; set; }
 
 	/// <summary>
 	/// Memory speeds the NVIDIA driver offers (MHz), remembered so the choices are there while the GPU sleeps.
@@ -191,6 +213,7 @@ public class AeroSettings
 		nameof(GpuTempTargetGaming), nameof(CpuTempTarget), nameof(GpuTempTargetNormal), nameof(CpuTempTargetNormal), nameof(AutoBalance), nameof(AutoBalanceThermalTarget),
 		nameof(BalancePriority), nameof(FrameRateCpuSaver), nameof(GpuClockOffset), nameof(CpuPowerSaving),
 		nameof(GpuMemMhzNormal), nameof(GpuMemMhzGaming), nameof(FrameRateTarget), nameof(LearnCpuFloor),
+		nameof(GpuTurbo),
 		// Keyboard lighting
 		nameof(KeyboardEffect), nameof(KeyboardPresetColor), nameof(KeyboardSpeed), nameof(KeyboardDirection),
 		nameof(KeyboardColor1), nameof(KeyboardColor2), nameof(KeyboardGameKeysColor), nameof(KeyboardHighlightGameKeys),
@@ -256,6 +279,7 @@ public class AeroSettings
 		}
 
 		this.Profiles[0].Name = "Default";
+		this.mergeTopSpeeds();
 
 		// Settings added in a later version: every profile starts with their default, rather than whatever the
 		// profile in use happened to have when switching to it.
@@ -282,6 +306,49 @@ public class AeroSettings
 		if (this.BaseProfile < 0 || this.BaseProfile >= this.Profiles.Count)
 			this.BaseProfile = 0;
 	}
+
+	/// <summary>
+	/// From 1.5.1 the "while gaming" CPU and GPU limits are also auto balance's top speeds. Before, auto balance
+	/// ignored them (and 1.5 had separate top speeds for it), so profiles with auto balance on get the top speeds they
+	/// had (none before 1.5) and work exactly as before; profiles without auto balance keep their limits. Runs once.
+	/// </summary>
+	private void mergeTopSpeeds()
+	{
+		if (this.GamingLimitsAreBalanceTops)
+			return;
+		this.GamingLimitsAreBalanceTops = true;
+
+		if (this.AutoBalance)
+		{
+			this.CpuMaxMhzGaming = this.BalanceCpuMaxMhz;
+			this.GpuMaxMhzGaming = this.BalanceGpuMaxMhz;
+		}
+
+		this.BalanceCpuMaxMhz = 0;
+		this.BalanceGpuMaxMhz = 0;
+
+		foreach (SettingsProfile p in this.Profiles)
+		{
+			JsonObject s = p.Settings;
+			if (s == null)
+				continue;
+
+			// A profile without the setting has auto balance's default (on).
+			bool auto = !s.TryGetPropertyValue(nameof(AutoBalance), out JsonNode a) || a is not JsonValue av
+			                                                                      || !av.TryGetValue(out bool on) || on;
+			if (auto)
+			{
+				s[nameof(CpuMaxMhzGaming)] = intIn(s, nameof(BalanceCpuMaxMhz));
+				s[nameof(GpuMaxMhzGaming)] = intIn(s, nameof(BalanceGpuMaxMhz));
+			}
+
+			s.Remove(nameof(BalanceCpuMaxMhz));
+			s.Remove(nameof(BalanceGpuMaxMhz));
+		}
+	}
+
+	private static int intIn(JsonObject o, string key) =>
+		o.TryGetPropertyValue(key, out JsonNode n) && n is JsonValue v && v.TryGetValue(out int i) ? i : 0;
 
 	public string Theme { get; set; } = "Dark";
 

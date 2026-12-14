@@ -287,12 +287,12 @@
 											</CheckBox>
 
 											<TextBlock Grid.Row="3" Grid.Column="0" Style="{StaticResource FieldLabel}">While gaming</TextBlock>
-											<ComboBox Grid.Row="3" Grid.Column="1" ItemsSource="{x:Static local:AeroController.CpuLimitChoices}" IsEnabled="{Binding Controller.FixedGamingLimits}"
+											<ComboBox Grid.Row="3" Grid.Column="1" ItemsSource="{x:Static local:AeroController.CpuLimitChoices}"
 											          DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding Controller.CpuMaxMhzGaming}"
-											          ToolTip="CPU speed cap while a game runs. Set by auto balance while it's on." ToolTipService.ShowOnDisabled="True" />
-											<ComboBox Grid.Row="3" Grid.Column="2" Margin="6 1 1 1" ItemsSource="{x:Static local:AeroController.GpuLimitChoices}" IsEnabled="{Binding Controller.FixedGamingLimits}"
+											          ToolTip="CPU speed cap while a game runs. With auto balance on, it's auto balance's top speed: it does all its balancing below it, and when the game turns CPU-heavy (e.g. a town after a fight) the CPU goes straight back up to it. No limit = up to full speed." />
+											<ComboBox Grid.Row="3" Grid.Column="2" Margin="6 1 1 1" ItemsSource="{x:Static local:AeroController.GpuLimitChoices}"
 											          DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding Controller.GpuMaxMhzGaming}"
-											          ToolTip="GPU clock cap while a game runs. Set by auto balance while it's on." ToolTipService.ShowOnDisabled="True" />
+											          ToolTip="GPU clock cap while a game runs. With auto balance on, it's auto balance's top clock: it does all its balancing below it. A clock the cooling can hold all the time keeps the GPU below the temperature where NVIDIA starts slowing it down hard, so the clock stays steady instead of bouncing. No limit = auto balance decides." />
 											<ComboBox Grid.Row="3" Grid.Column="3" Margin="6 1 1 1" ItemsSource="{Binding Controller.GpuMemChoices}"
 											          DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding Controller.GpuMemMhzGaming}"
 											          ToolTip="The NVIDIA GPU's memory speed while a game runs. Set once as the game starts and never changed mid-game (changing the memory speed mid-game can crash the game), so a change made during a game applies from the next one. A lower speed puts less heat into the shared heat pipes, which helps where the GPU has spare capacity (e.g. Rocket League); in games that need the GPU it costs some frame rate. Auto balance doesn't touch it." />
@@ -316,7 +316,7 @@
 										</CheckBox>
 
 										<CheckBox Margin="0 8 0 0" IsChecked="{Binding Controller.AutoBalance}"
-										          ToolTip="While a game runs, AeroCtl shares the cooling between CPU and GPU: it runs the CPU only as fast as the game needs (less heat, and more power for the GPU), speeds it back up when the GPU starts waiting for it, and eases the GPU's clock to hold its max temperature; the slider decides how. It can also turn the thermal target on while the GPU is the bottleneck and near its limit, and off again when the game becomes CPU-limited. Replaces the fixed 'while gaming' limits above.">
+										          ToolTip="While a game runs, AeroCtl shares the cooling between CPU and GPU: it runs the CPU only as fast as the game needs (less heat, and more power for the GPU), speeds it back up when the GPU starts waiting for it, and eases the GPU's clock to hold its max temperature; the slider decides how. It can also turn the thermal target on while the GPU is the bottleneck and near its limit, and off again when the game becomes CPU-limited. The 'while gaming' CPU and GPU limits above are its top speeds: it works below them, never above.">
 											Auto-balance CPU and GPU heat while gaming
 										</CheckBox>
 										<Grid Margin="0 2 0 0" Visibility="{Binding Path=Controller.AutoBalance, Converter={StaticResource BoolVisConv}}">
@@ -395,7 +395,7 @@
 											<WrapPanel>
 												<CheckBox Margin="0 3 22 3" IsChecked="{Binding Controller.GpuAiBoost}"
 												          Visibility="{Binding Controller.GpuAiBoostSupported, Converter={StaticResource BoolVisConv}}"
-												          ToolTip="Gigabyte 'AI Boost': seems to overclock the GPU a little (more heat).">
+												          ToolTip="Gigabyte 'AI Boost' firmware switch: seems to overclock the GPU a little (more heat). Control Center never turns it on for the Aero 15 XC.">
 													<StackPanel Orientation="Horizontal">
 														<TextBlock>GPU boost / OC</TextBlock>
 														<ContentControl Style="{StaticResource FactoryBadge}" />
@@ -403,10 +403,12 @@
 												</CheckBox>
 												<CheckBox Margin="0 3 22 3" IsChecked="{Binding Controller.GpuPowerConfig}"
 												          Visibility="{Binding Controller.GpuPowerConfigSupported, Converter={StaticResource BoolVisConv}}"
-												          ToolTip="+10 W GPU power.">
+												          ToolTip="Control Center's GPU 'Turbo': raises the NVIDIA power limit by 10 W (95 → 105 W with Dynamic Boost). It only helps when a game is held back by the power limit rather than by heat, and then adds heat. Kept per profile; the laptop forgets it at every restart, so AeroCtl sets it again when it starts.">
 													<StackPanel Orientation="Horizontal">
-														<TextBlock>GPU power config</TextBlock>
+														<TextBlock>GPU Turbo (+10 W)</TextBlock>
 														<ContentControl Style="{StaticResource FactoryBadge}" />
+														<TextBlock Margin="8 0 0 0" Style="{StaticResource DimText}"
+														           Text="{Binding Path=Controller.GpuPowerLimitText, Mode=OneWay}" />
 													</StackPanel>
 												</CheckBox>
 												<CheckBox Margin="0 3 22 3" IsChecked="{Binding Controller.GpuDynamicBoost}"

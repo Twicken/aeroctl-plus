@@ -304,6 +304,23 @@ public class AeroWmi : IDisposable
 		return false;
 	}
 
+	/// <summary>
+	/// Whether the firmware's "Set" class lists this method (some settings can be written but not read back).
+	/// </summary>
+	public bool HasSetMethod(string methodName)
+	{
+		if (this.setClass == null)
+			return false;
+
+		foreach (var method in this.setClass.Methods)
+		{
+			if (method.Name == methodName)
+				return true;
+		}
+
+		return false;
+	}
+
 	public Task<T> InvokeGetAsync<T>(string methodName)
 	{
 		return Task.Run(() => this.InvokeGet<T>(methodName));

@@ -29,6 +29,10 @@ public readonly record struct BalancerInputs(
 /// (slowing it saves no power there) and trims the CPU instead, since the GPU's heat then mostly comes from the
 /// CPU through the shared heat pipes.</item>
 /// </list>
+/// The profile's max CPU and GPU speeds while gaming are its top speeds: auto balance works below them and never above
+/// (a lower top means less heat and steadier clocks). And when a game turns CPU-heavy (e.g. Path of Exile 2 going from a
+/// fight into town), the CPU goes straight back to its top speed instead of a step at a time, and straight back down
+/// to where it was once the GPU is the busy one again.
 /// </summary>
 public sealed class ThermalBalancer
 {
@@ -84,7 +88,7 @@ public sealed class ThermalBalancer
 	/// </summary>
 	public int LearnedFloor { get; set; }
 
-	private int spareFloor => Math.Max(CpuFloor, this.LearnedFloor);
+	private int spareFloor => Math.Min(this.cpuTop, Math.Max(CpuFloor, this.LearnedFloor));
 
 	/// <summary>
 	/// The GPU has spare capacity but the CPU is already at its lowest: only the thermal target can do more.
@@ -99,6 +103,17 @@ public sealed class ThermalBalancer
 	private DateTime lastGpu = DateTime.MinValue;
 	private DateTime cpuHoldUntil = DateTime.MinValue;
 
+	// The profile's top speeds for auto balance (the ceilings when none are set).
+	private int cpuTop = cpuCeiling;
+	private int gpuTop = gpuCeiling;
+
+	// The CPU's quick way back up when the game turns CPU-heavy (see updateCpuBoost).
+	private DateTime cpuBoundSince = DateTime.MaxValue;
+	private DateTime cpuBoundSeen = DateTime.MinValue;
+	private DateTime gpuBackSince = DateTime.MaxValue;
+	private int boostRestore;
+	private bool cpuBoost;
+
 	/// <summary>
 	/// CPU cap in MHz, or 0 for none.
 	/// </summary>
@@ -110,6 +125,22 @@ public sealed class ThermalBalancer
 	public int GpuCap => this.gpuCap >= gpuCeiling ? 0 : this.gpuCap;
 
 	/// <summary>
+	/// Whether the GPU's clock is eased below its top speed (the profile's max while gaming, or none).
+	/// </summary>
+	public bool GpuEased => this.gpuCap < this.gpuTop;
+
+	/// <summary>
+	/// Whether the CPU is running at its top speed because the game turned CPU-heavy (see <see cref="updateCpuBoost"/>).
+	/// Other things that slow the CPU (the CPU saver) step aside meanwhile.
+	/// </summary>
+	public bool CpuBoosted => this.cpuBoost;
+
+	/// <summary>
+	/// Where the time comes from (replaceable for replaying a performance log).
+	/// </summary>
+	public Func<DateTime> Clock { get; set; } = () => DateTime.UtcNow;
+
+	/// <summary>
 	/// Short explanation of what the balancer is doing.
 	/// </summary>
 	public string Reason { get; private set; } = "";
@@ -118,6 +149,13 @@ public sealed class ThermalBalancer
 	{
 		this.cpuCap = cpuCeiling;
 		this.gpuCap = gpuCeiling;
+		this.cpuTop = cpuCeiling;
+		this.gpuTop = gpuCeiling;
+		this.cpuBoundSince = DateTime.MaxValue;
+		this.cpuBoundSeen = DateTime.MinValue;
+		this.gpuBackSince = DateTime.MaxValue;
+		this.boostRestore = 0;
+		this.cpuBoost = false;
 		this.cpuHoldUntil = DateTime.MinValue;
 		this.cpuLimitedSince = DateTime.MaxValue;
 		this.gpuLimitedSince = DateTime.MaxValue;
@@ -140,9 +178,13 @@ public sealed class ThermalBalancer
 	/// <param name="gpuTarget">GPU temperature to stay at or below (°C).</param>
 	/// <param name="cpuTarget">CPU temperature to stay at or below (°C).</param>
 	/// <param name="thermalTargetOn">Whether the aggressive thermal target is on.</param>
-	public void Update(BalancerInputs i, double gpuPriority, int gpuTarget, int cpuTarget, bool thermalTargetOn = false)
+	/// <param name="cpuMax">The profile's max CPU speed while gaming (MHz, 0 = none).</param>
+	/// <param name="gpuMax">The profile's max GPU clock while gaming (MHz, 0 = none).</param>
+	public void Update(BalancerInputs i, double gpuPriority, int gpuTarget, int cpuTarget, bool thermalTargetOn = false,
+		int cpuMax = 0, int gpuMax = 0)
 	{
-		DateTime now = DateTime.UtcNow;
+		DateTime now = this.Clock();
+		this.setTops(cpuMax, gpuMax);
 
 		double gpuUse = i.GpuUse ?? 0.0;
 		double gpuOver = i.GpuTemperature - gpuTarget;
@@ -175,8 +217,10 @@ public sealed class ThermalBalancer
 		// GPU with spare capacity (e.g. Rocket League at high frame rates, set by the CPU or a frame cap): on average
 		// it's clearly not saturated and uses well under half of what it could do at full speed. Measured relative to
 		// full speed, because a GPU slowed down (by us or by NVIDIA's heat limit) looks busy without doing more work.
+		// With a max clock set for the profile, relative to that instead (the GPU can't do more than it).
 		double gpuClock = i.GpuClock ?? 0.0;
-		double gpuWork = this.gpuUseAvg * Math.Min(gpuClock, gpuTopClock) / gpuTopClock;
+		double gpuFull = Math.Min(gpuTopClock, this.gpuTop);
+		double gpuWork = this.gpuUseAvg * Math.Min(gpuClock, gpuFull) / gpuFull;
 		if (cpuFirst)
 		{
 			// Nothing to share: the CPU keeps its speed, the GPU looks after its own heat.
@@ -221,7 +265,10 @@ public sealed class ThermalBalancer
 			this.gpuLimitedSince = DateTime.MaxValue;
 		}
 
-		int gpuFloor = this.CpuLimited ? GpuFloorSpare : GpuFloor;
+		int gpuFloor = Math.Min(this.CpuLimited ? GpuFloorSpare : GpuFloor, this.gpuTop);
+
+		// Game turned CPU-heavy (or back): the CPU's quick way up and down.
+		this.updateCpuBoost(i, now, cpuBound, gpuBusy);
 
 		// --- CPU, every 3 s (changing the power plan more often isn't useful) ---
 		if (!idle && now - this.lastCpu >= TimeSpan.FromSeconds(3))
@@ -238,7 +285,7 @@ public sealed class ThermalBalancer
 				this.cutCpu(i, 200);
 				this.Reason = $"CPU at {i.CpuTemperature:F0} °C, slowing it";
 			}
-			else if (cpuBound && this.cpuCap < cpuCeiling)
+			else if (cpuBound && this.cpuCap < this.cpuTop)
 			{
 				this.cpuCap += 300;
 				this.Reason = "GPU waiting for the CPU, speeding the CPU up";
@@ -257,13 +304,15 @@ public sealed class ThermalBalancer
 						? "GPU held back by the thermal target, giving it the CPU's share of the cooling"
 						: "GPU near its limit, giving it the CPU's share of the cooling";
 			}
-			else if (cpuOver <= -4.0 && (cpuFirst || gpuOver <= -4.0) && !gpuHeld && this.cpuCap < cpuCeiling)
+			else if (cpuOver <= -4.0 && (cpuFirst || gpuOver <= -4.0) && !gpuHeld && this.cpuCap < this.cpuTop)
 			{
 				this.cpuCap += 100;
 				this.Reason = "Cool enough, giving the CPU some speed back";
 			}
 
-			this.cpuCap = Math.Clamp(this.cpuCap, CpuFloor, cpuCeiling);
+			this.cpuCap = Math.Clamp(this.cpuCap, Math.Min(CpuFloor, this.cpuTop), this.cpuTop);
+			if (this.cpuBoost && this.cpuCap <= this.boostRestore)
+				this.cpuBoost = false; // Cut back down for heat already: nothing left to restore.
 		}
 
 		// --- GPU, every 2 s ---
@@ -282,8 +331,8 @@ public sealed class ThermalBalancer
 
 			if (cutGpu && !(this.CpuLimited && this.gpuCap <= gpuFloor))
 			{
-				if (this.gpuCap >= gpuCeiling)
-					this.gpuCap = roundGpu(i.GpuClock ?? 1500) - 3 * gpuStep;
+				if (this.gpuCap >= this.gpuTop)
+					this.gpuCap = Math.Min(this.gpuTop, roundGpu(i.GpuClock ?? 1500)) - 3 * gpuStep;
 				else
 					this.gpuCap -= gpuOver >= 4.0 ? 7 * gpuStep : 3 * gpuStep;
 
@@ -300,18 +349,18 @@ public sealed class ThermalBalancer
 				// in case the GPU gets busy again straight away).
 				this.gpuCap += 3 * gpuStep;
 			}
-			else if (gpuOver <= -3.0 && (favourGpu || cpuOver <= -3.0) && this.gpuCap < gpuCeiling)
+			else if (gpuOver <= -3.0 && (favourGpu || cpuOver <= -3.0) && this.gpuCap < this.gpuTop)
 			{
 				this.gpuCap += 2 * gpuStep;
 			}
-			else if (gpuOver <= -2.0 && favourGpu && !this.CpuLimited && this.gpuCap < gpuCeiling)
+			else if (gpuOver <= -2.0 && favourGpu && !this.CpuLimited && this.gpuCap < this.gpuTop)
 			{
 				// A little under the target: creep back up, so any heat freed up (e.g. by slowing the GPU's memory)
 				// turns into clock speed.
 				this.gpuCap += gpuStep;
 			}
 
-			this.gpuCap = Math.Clamp(this.gpuCap, GpuFloor, gpuCeiling);
+			this.gpuCap = Math.Clamp(this.gpuCap, Math.Min(GpuFloor, this.gpuTop), this.gpuTop);
 		}
 
 		if (this.Reason.Length == 0)
@@ -341,11 +390,11 @@ public sealed class ThermalBalancer
 		int floor = gpu < hold + 2.0 ? this.spareFloor : CpuFloor;
 
 		// Back up to it after a dip below (or once it's been learned), when the GPU has cooled down a little.
-		if (this.LearnedFloor > CpuFloor && this.cpuCap < this.LearnedFloor && gpu <= hold - 1.0 && cpuOver < 0.0)
+		if (this.spareFloor > CpuFloor && this.cpuCap < this.spareFloor && gpu <= hold - 1.0 && cpuOver < 0.0)
 		{
-			this.cpuCap = this.LearnedFloor;
+			this.cpuCap = this.spareFloor;
 			this.nextShareChange = now + TimeSpan.FromSeconds(6);
-			this.Reason = $"GPU has spare capacity; GPU at {gpu:F0} °C, CPU back up to {this.LearnedFloor / 1000.0:0.0#} GHz (the speed this game needs)";
+			this.Reason = $"GPU has spare capacity; GPU at {gpu:F0} °C, CPU back up to {this.spareFloor / 1000.0:0.0#} GHz (the speed this game needs)";
 			return;
 		}
 
@@ -370,20 +419,126 @@ public sealed class ThermalBalancer
 			this.nextShareChange = now + TimeSpan.FromSeconds(gpu >= hold + 4.0 ? 3 : 6);
 			this.Reason = $"GPU has spare capacity; GPU at {gpu:F0} °C, trimming the CPU to cool the shared heat pipes";
 		}
-		else if (gpu <= hold - 2.0 && cpuOver <= -2.0 && trend < 1.0 && this.cpuCap < cpuCeiling)
+		else if (gpu <= hold - 2.0 && cpuOver <= -2.0 && trend < 1.0 && this.cpuCap < this.cpuTop)
 		{
 			if (now < this.nextShareChange)
 				return;
 
-			this.cpuCap += gpu <= hold - 5.0 ? 200 : 100;
+			this.cpuCap = Math.Min(this.cpuTop, this.cpuCap + (gpu <= hold - 5.0 ? 200 : 100));
 			this.nextShareChange = now + TimeSpan.FromSeconds(gpu <= hold - 5.0 ? 6 : 9);
 			this.Reason = $"GPU has spare capacity; GPU at {gpu:F0} °C, giving the CPU speed back";
 		}
 		else
 		{
-			this.Reason = this.cpuCap < cpuCeiling
+			this.Reason = this.cpuCap < this.cpuTop
 				? $"GPU has spare capacity; GPU at {gpu:F0} °C, holding the CPU at {this.cpuCap / 1000.0:0.0} GHz"
 				: $"GPU has spare capacity; GPU at {gpu:F0} °C";
+		}
+	}
+
+	/// <summary>
+	/// Takes in the profile's max speeds while gaming (0 = none). Lowering a top brings the caps down to it straight
+	/// away; raising it (or removing it) lifts caps that were at the old top, and leaves lower caps to come back up as
+	/// usual.
+	/// </summary>
+	private void setTops(int cpuMax, int gpuMax)
+	{
+		int cpuTop = cpuMax > 0 ? Math.Min(cpuMax, cpuCeiling) : cpuCeiling;
+		if (cpuTop != this.cpuTop)
+		{
+			if (this.cpuCap >= this.cpuTop || this.cpuCap > cpuTop)
+				this.cpuCap = cpuTop;
+			this.boostRestore = Math.Min(this.boostRestore, cpuTop);
+			this.cpuTop = cpuTop;
+		}
+
+		int gpuTop = gpuMax > 0 ? Math.Min(gpuMax, gpuCeiling) : gpuCeiling;
+		if (gpuTop != this.gpuTop)
+		{
+			if (this.gpuCap >= this.gpuTop || this.gpuCap > gpuTop)
+				this.gpuCap = gpuTop;
+			this.gpuTop = gpuTop;
+		}
+	}
+
+	/// <summary>
+	/// The CPU's quick way back up when the game turns CPU-heavy. While the GPU is the bottleneck, auto balance slows the
+	/// CPU right down to give the GPU its cooling; when the game then needs the CPU (Path of Exile 2 going from a fight
+	/// into town, a loading screen), stepping it back up 300 MHz every 3 s took 15–30 s of low frame rates (seen in
+	/// the 14 Dec performance log). So once the GPU has clearly been waiting for the CPU for 3 s, the CPU goes straight
+	/// to its top speed (the profile's max while gaming, or full speed); and once the GPU has been the busy one
+	/// again for 5 s with the CPU no longer near busy, straight back down to the speed it had before, instead of
+	/// heating the shared heat pipes for the next 20–30 s.
+	/// </summary>
+	private void updateCpuBoost(BalancerInputs i, DateTime now, bool cpuBound, bool gpuBusy)
+	{
+		// Waiting on the CPU, with gaps of up to 2 s allowed (the readings jump around).
+		if (cpuBound)
+		{
+			if (this.cpuBoundSince == DateTime.MaxValue)
+				this.cpuBoundSince = now;
+			this.cpuBoundSeen = now;
+		}
+		else if (now - this.cpuBoundSeen > TimeSpan.FromSeconds(2))
+		{
+			this.cpuBoundSince = DateTime.MaxValue;
+		}
+
+		if (!this.cpuBoost)
+		{
+			// Clearly CPU-heavy: for 3 s, with the GPU's average use well down too, so a dip of a second or two in a
+			// fight doesn't count. (With spare GPU capacity the CPU is handled by shareCooling instead.)
+			bool clearly = this.cpuBoundSince != DateTime.MaxValue && now - this.cpuBoundSince >= TimeSpan.FromSeconds(3)
+			               && this.gpuUseAvg < 80.0;
+			if (clearly && !this.CpuLimited && this.cpuCap <= this.cpuTop - 300)
+			{
+				this.boostRestore = this.cpuCap;
+				this.cpuBoost = true;
+				this.cpuCap = this.cpuTop;
+				this.cpuHoldUntil = now + TimeSpan.FromSeconds(15);
+				this.lastCpu = now;
+				this.gpuBackSince = DateTime.MaxValue;
+				this.Reason = this.cpuTop >= cpuCeiling
+					? "GPU waiting for the CPU: CPU straight back to full speed"
+					: $"GPU waiting for the CPU: CPU straight back to {this.cpuTop / 1000.0:0.0} GHz (the profile's max)";
+			}
+
+			return;
+		}
+
+		if (this.CpuLimited)
+		{
+			// The GPU has spare capacity now: shareCooling looks after the CPU from here.
+			this.cpuBoost = false;
+			return;
+		}
+
+		// Still CPU-heavy: keep the speed (no cuts for GPU heat meanwhile).
+		if (cpuBound && this.cpuHoldUntil < now + TimeSpan.FromSeconds(10))
+			this.cpuHoldUntil = now + TimeSpan.FromSeconds(10);
+
+		// The GPU is the busy one again (e.g. back into a fight) and the CPU has room: back to where it was, in one go.
+		bool cpuRoom = (i.CpuBusiestCore ?? 0.0) < 90.0 && (i.CpuUse ?? 0.0) < 85.0;
+		if (!gpuBusy || cpuBound || !cpuRoom)
+		{
+			this.gpuBackSince = DateTime.MaxValue;
+			return;
+		}
+
+		if (this.gpuBackSince == DateTime.MaxValue)
+			this.gpuBackSince = now;
+		if (now - this.gpuBackSince < TimeSpan.FromSeconds(5))
+			return;
+
+		int back = Math.Min(this.cpuCap, Math.Max(this.boostRestore, Math.Min(CpuFloor, this.cpuTop)));
+		this.cpuBoost = false;
+		this.gpuBackSince = DateTime.MaxValue;
+		if (back < this.cpuCap)
+		{
+			this.cpuCap = back;
+			this.cpuHoldUntil = now;
+			this.lastCpu = now;
+			this.Reason = $"GPU busy again: CPU straight back to {back / 1000.0:0.0} GHz";
 		}
 	}
 
@@ -408,11 +563,11 @@ public sealed class ThermalBalancer
 
 	private void cutCpu(BalancerInputs i, int amount)
 	{
-		if (this.cpuCap >= cpuCeiling)
+		if (this.cpuCap >= this.cpuTop)
 		{
 			// First cut: start just below the speed it's running at now (a cap above that does nothing). The reading
-			// is an average over all cores and jumps around, so don't start below 4 GHz.
-			int now = Math.Max((int)(i.CpuClock ?? 4000), 4000);
+			// is an average over all cores and jumps around, so don't start below 4 GHz; nor above the profile's top.
+			int now = Math.Min(this.cpuTop, Math.Max((int)(i.CpuClock ?? 4000), 4000));
 			this.cpuCap = now / 100 * 100 - amount;
 		}
 		else

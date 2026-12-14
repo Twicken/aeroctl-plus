@@ -59,6 +59,8 @@ Everything the original AeroCtl does (fans, battery, Fn keys, display, keyboard 
 
 Some starting values were tuned on the XC's RTX 3070 Laptop GPU (e.g. a normal top speed of 1740 MHz, which AeroCtl Plus learns for other GPUs while the undervolt is off). It has only been tested on the Aero 15 XC so far, so reports from other models are welcome.
 
+Which Gigabyte firmware functions the Aero 15 XC's BIOS actually has, and what each one does, is listed in [docs/firmware-functions.md](docs/firmware-functions.md).
+
 AeroCtl Plus keeps the original's settings folder (`%LOCALAPPDATA%\AeroCtl`) and program name (`AeroCtl.UI.exe`), so it can replace an existing AeroCtl in place.
 
 ## Improvements over Control Center and the original AeroCtl
@@ -91,14 +93,16 @@ AeroCtl Plus keeps the original's settings folder (`%LOCALAPPDATA%\AeroCtl`) and
 
 * **Auto game mode** – detects games (from GPU use, your own list of games, or full-screen apps) and switches the fan profile and Gigabyte's "aggressive thermal target" while they run, then puts everything back.
 * **Auto balance** – while gaming, shares the cooling between CPU and GPU:
-  * runs the CPU only as fast as the game needs (less heat in the shared heat pipes, more power for the GPU) and speeds it up again when the GPU starts waiting for it;
+  * runs the CPU only as fast as the game needs (less heat in the shared heat pipes, more power for the GPU), and when the game turns CPU-heavy (e.g. Path of Exile 2 going from a fight into town, or a loading screen) puts it straight back to full speed, then straight back down once the GPU is the busy one again;
   * eases the GPU's clock to stay under its max temperature (83 °C works well on the XC) instead of letting it run into NVIDIA's 87 °C limit;
   * when the GPU has spare capacity (the CPU or a frame cap sets the frame rate, e.g. Rocket League at 174 fps), slowing the GPU saves no power, so it keeps the GPU's clock up and trims the CPU instead, since the GPU's heat then mostly comes from the CPU through the shared heat pipes;
   * turns the aggressive thermal target on as a last resort, only while the GPU is the bottleneck and the fans are already at full;
+  * the profile's max CPU and GPU speeds while gaming are its top speeds: it works below them and never above, for less heat and steadier clocks (e.g. a GPU clock the cooling can hold all the time, instead of bouncing off NVIDIA's heat limit);
   * a five-step slider decides who gets the cooling (hover over a notch to see what it does): **CPU first** never slows the CPU for the GPU (for CPU-heavy games with uncapped frame rates, e.g. CS2), then mostly CPU, even, mostly GPU, and **GPU first**, where the CPU gives way fastest (for GPU-heavy and frame-capped games, e.g. Path of Exile 2 and Rocket League).
 * **CPU saver** (optional, off by default) – in games where heat holds the GPU back and the GPU is the bottleneck, slows the CPU further (down to 1.6 GHz) as long as no CPU core is near busy, so its heat goes to the GPU; it does nothing elsewhere. Limits below the CPU's base speed use the power plan's processor state, tuned from the measured speed, since the frequency setting can't go that low.
 * **GPU undervolt while gaming** – applies an NVIDIA clock offset with the GPU held at or below its normal top speed, so it runs the same clocks at a lower voltage (less heat, which auto balance turns into more speed). It watches the Windows logs for display driver resets, NVIDIA driver errors, blue screens, unexpected shutdowns and game crashes, and steps itself down automatically. +200 MHz is stable on my XC.
-* **CPU and GPU limits**, normally and while gaming: a max speed and a max temperature for each. AeroCtl eases the speed a little at a time to stay under the temperature; *No limit* leaves it to Intel's (100 °C) and NVIDIA's (87 °C) own limits.
+* **GPU Turbo** – Control Center's GPU "Turbo" (+10 W NVIDIA power limit, 95 → 105 W on the XC), per profile. The firmware forgets it at every restart and can't report it, so AeroCtl Plus remembers it and sets it again. It only helps games held back by the power limit rather than heat.
+* **CPU and GPU limits**, normally and while gaming: a max speed and a max temperature for each (with auto balance on, the max speeds while gaming are its top speeds). AeroCtl eases the speed a little at a time to stay under the temperature; *No limit* leaves it to Intel's (100 °C) and NVIDIA's (87 °C) own limits.
 * **CPU power saving outside games** – Gigabyte's power plan keeps the CPU at full speed even when it's idle (about 20 W on the XC). AeroCtl lets it slow down when it isn't busy and puts the full-speed settings back while a game runs (only Windows power plan settings are changed, and they're restored on exit).
 * **Smarter software fan** – separate curves for gaming and for the rest of the time (with a quiet preset that keeps the fans off until about 55 °C), smoothing, look-ahead, full speed just before throttling, and a keepalive so the firmware can't quietly take the fans back. Fan speed changes are only sent to the firmware when they matter, to avoid stutters in games.
 * **Simpler fan settings** – one drop-down each for normally, while gaming and the Fn fan key; each choice shows its own settings (speed, adjustment or curve) right under it.

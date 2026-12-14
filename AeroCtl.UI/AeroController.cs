@@ -987,17 +987,69 @@ public partial class AeroController : INotifyPropertyChanged
 
 	private bool gpuPowerConfig;
 	private bool gpuPowerConfigSupported;
+	private bool? gpuTurboApplied;
+	private string gpuPowerLimitText = "";
 
+	/// <summary>
+	/// GPU "Turbo" (+10 W NVIDIA power limit), kept per profile. Set in the firmware by
+	/// <see cref="applyGpuTurboAsync"/> whenever it differs from what was last set there.
+	/// </summary>
 	public bool GpuPowerConfig
 	{
 		get => this.gpuPowerConfig;
 		set
 		{
+			bool changed = this.gpuPowerConfig != value;
 			this.gpuPowerConfig = value;
 			this.OnPropertyChanged();
 
-			if (!this.updating.Value)
-				this.updates.Enqueue(() => ((P7GpuController)this.Aero.Gpu).SetPowerConfigAsync(value));
+			if (!this.loading && !this.updating.Value)
+			{
+				AeroSettings.Default.GpuTurbo = value;
+				AeroSettings.Save();
+				if (changed)
+					AeroLog.Write($"GPU Turbo (+10 W) turned {(value ? "on" : "off")} by the user");
+			}
+		}
+	}
+
+	/// <summary>
+	/// The NVIDIA power limit right now (moves with Dynamic Boost; 10 W higher with Turbo).
+	/// </summary>
+	public string GpuPowerLimitText
+	{
+		get => this.gpuPowerLimitText;
+		private set
+		{
+			if (this.gpuPowerLimitText == value)
+				return;
+			this.gpuPowerLimitText = value;
+			this.OnPropertyChanged();
+		}
+	}
+
+	/// <summary>
+	/// Sets Turbo again on the next update (after resume from sleep or hibernation).
+	/// </summary>
+	public void InvalidateGpuTurbo() => this.gpuTurboApplied = null;
+
+	private async Task applyGpuTurboAsync(P7GpuController gpu)
+	{
+		if (!this.gpuPowerConfigSupported || this.gpuTurboApplied == this.gpuPowerConfig)
+			return;
+
+		bool value = this.gpuPowerConfig;
+		bool first = this.gpuTurboApplied == null;
+		this.gpuTurboApplied = value; // Not retried every second if the firmware refuses.
+		try
+		{
+			await gpu.SetPowerConfigAsync(value);
+			if (!first || value)
+				AeroLog.Write($"GPU Turbo (+10 W) {(value ? "on" : "off")}");
+		}
+		catch (Exception ex)
+		{
+			AeroLog.Write($"GPU Turbo could not be set: {ex.GetBaseException().Message}");
 		}
 	}
 
@@ -1006,6 +1058,8 @@ public partial class AeroController : INotifyPropertyChanged
 		get => this.gpuPowerConfigSupported;
 		private set
 		{
+			if (this.gpuPowerConfigSupported == value)
+				return;
 			this.gpuPowerConfigSupported = value;
 			this.OnPropertyChanged();
 		}
@@ -1806,7 +1860,7 @@ public partial class AeroController : INotifyPropertyChanged
 
 		if (!this.autoThermalOn)
 		{
-			bool heldBack = this.balancer.GpuCap > 0;
+			bool heldBack = this.balancer.GpuEased;
 			bool hot = fansMaxed && (gpuBound && (nvidiaLimit || temp >= gpuTarget - 2 || heldBack)
 				|| shareSpent && (nvidiaLimit || temp >= Math.Min(gpuTarget, 83) + 1));
 			if (now - this.autoThermalOffAt < TimeSpan.FromMinutes(2) && !nvidiaLimit)
@@ -2352,6 +2406,9 @@ public partial class AeroController : INotifyPropertyChanged
 			this.powerHistory.Dequeue();
 		double peak = this.powerHistory.Count > 0 ? this.powerHistory.Max(p => p.watts) : 0.0;
 
+		if (sample.GpuPowerLimit is double limitW && gpuSensorTemp > 0.0)
+			this.GpuPowerLimitText = $"limit now {limitW:F0} W";
+
 		string cpuText = cpuW is double cw ? $"CPU {cw:F0} W" : "CPU ?";
 		string gpuText = gpuSensorTemp <= 0.0 ? "GPU asleep" : gpuW is double gw ? $"GPU {gw:F0} W" : "GPU idle";
 		string totalText;
@@ -2659,7 +2716,9 @@ public partial class AeroController : INotifyPropertyChanged
 
 		s.GpuOffsetLastBad = bad;
 		s.GpuOffsetLastProblem = $"{problem.Description} at +{bad} MHz ({DateTime.Now:d MMM HH:mm})";
-		this.offsetEventsSince = DateTime.UtcNow;
+		// After a driver error the game often crashes in the next few seconds: that's the same problem, not a new
+		// one at the lower offset (on 14 Dec a game crash 16 s after a driver error at +300 was blamed on +250).
+		this.offsetEventsSince = DateTime.UtcNow.AddSeconds(problem.Serious ? 60 : 0);
 		AeroLog.Write($"GPU undervolt: {problem.Description} at +{bad} MHz, lowering it to +{next} MHz");
 
 		// It's the GPU that couldn't take that offset, whichever profile was in use: lower it in every profile using it.
@@ -2759,7 +2818,7 @@ public partial class AeroController : INotifyPropertyChanged
 	private int cpuMaxMhzGaming;
 
 	/// <summary>
-	/// CPU clock cap (MHz, 0 = none) while a game is running.
+	/// CPU clock cap (MHz, 0 = none) while a game is running. With auto balance on, its top speed: it works below it.
 	/// </summary>
 	public int CpuMaxMhzGaming
 	{
@@ -2781,7 +2840,7 @@ public partial class AeroController : INotifyPropertyChanged
 	private int gpuMaxMhzGaming;
 
 	/// <summary>
-	/// GPU clock cap (MHz, 0 = none) while a game is running.
+	/// GPU clock cap (MHz, 0 = none) while a game is running. With auto balance on, its top clock: it works below it.
 	/// </summary>
 	public int GpuMaxMhzGaming
 	{
@@ -2879,7 +2938,6 @@ public partial class AeroController : INotifyPropertyChanged
 		{
 			this.autoBalance = value;
 			this.OnPropertyChanged();
-			this.OnPropertyChanged(nameof(this.FixedGamingLimits));
 			this.OnPropertyChanged(nameof(this.GameThermalTargetEditable));
 			if (!this.loading)
 			{
@@ -2894,10 +2952,6 @@ public partial class AeroController : INotifyPropertyChanged
 		}
 	}
 
-	/// <summary>
-	/// Whether the fixed "while gaming" limits are in use (not replaced by auto balance).
-	/// </summary>
-	public bool FixedGamingLimits => !this.autoBalance;
 
 	private bool cpuPowerSaving = true;
 
@@ -3130,6 +3184,9 @@ public partial class AeroController : INotifyPropertyChanged
 		}
 	}
 
+	// Whether auto balance had the CPU at its top speed for a CPU-heavy moment at the last update.
+	private bool cpuBoostSeen;
+
 	private async Task updateLimitsAsync(int gpuLimit, bool gpuLimitInUse)
 	{
 		bool gaming = this.gameWatcher.IsActive;
@@ -3142,7 +3199,7 @@ public partial class AeroController : INotifyPropertyChanged
 
 		if (balancing)
 		{
-			// Auto balance replaces the fixed "while gaming" limits and the GPU temperature target.
+			// Auto balance replaces the GPU temperature target, and works below the "while gaming" limits.
 			int gpuTarget = this.balancerGpuTarget;
 			this.updateAutoThermalTarget(gpuTarget);
 			int learnedFloor = this.currentCpuFloor();
@@ -3150,7 +3207,8 @@ public partial class AeroController : INotifyPropertyChanged
 			this.balancer.Update(
 				new BalancerInputs(this.CpuTemperature, this.GpuTemperature, this.lastCpuUse, this.lastCpuBusiest,
 					this.lastCpuClock, this.lastGpuUse, this.lastGpuClock),
-				this.balancePriority / 100.0, gpuTarget, this.balancerCpuTarget, this.gpuThermalTarget);
+				this.balancePriority / 100.0, gpuTarget, this.balancerCpuTarget, this.gpuThermalTarget,
+				this.cpuMaxMhzGaming, this.gpuMaxMhzGaming);
 
 			cpuLimit = this.balancer.CpuCap;
 			gpuLimit = this.balancer.GpuCap;
@@ -3160,9 +3218,21 @@ public partial class AeroController : INotifyPropertyChanged
 
 			// Optional: while heat holds the GPU back, slow the CPU further if it has room (never higher than auto
 			// balance), so its heat goes to the GPU. Not with "CPU first".
-			if (this.frameRateCpuSaver && this.BalanceAllowsCpuSlowing)
+			// When the CPU's quick way up ends because the GPU now has spare capacity (rather than being busy again),
+			// the saver's old limit from before would pull the CPU straight back down: drop it.
+			bool boostOver = this.cpuBoostSeen && !this.balancer.CpuBoosted;
+			this.cpuBoostSeen = this.balancer.CpuBoosted;
+			if (boostOver && this.balancer.CpuLimited)
+				this.cpuSaver.Release();
+
+			if (this.frameRateCpuSaver && this.BalanceAllowsCpuSlowing && this.balancer.CpuBoosted)
 			{
-				bool gpuHeldByHeat = (this.balancer.GpuCap is > 0 and < 1500 || this.gpuThermalTarget) && !this.balancer.CpuLimited;
+				// The game turned CPU-heavy and auto balance has sped the CPU straight up: the saver steps aside (and
+				// keeps what it learned) until the GPU is the busy one again.
+			}
+			else if (this.frameRateCpuSaver && this.BalanceAllowsCpuSlowing)
+			{
+				bool gpuHeldByHeat = (this.balancer.GpuEased && this.balancer.GpuCap is > 0 and < 1500 || this.gpuThermalTarget) && !this.balancer.CpuLimited;
 				this.cpuSaver.Update(this.lastGpuUse, this.lastCpuBusiest, this.lastCpuUse, this.lastCpuClock, cpuLimit, gpuHeldByHeat);
 				if (this.cpuSaver.Cap > 0)
 					cpuLimit = cpuLimit > 0 ? Math.Min(cpuLimit, this.cpuSaver.Cap) : this.cpuSaver.Cap;
@@ -3176,6 +3246,7 @@ public partial class AeroController : INotifyPropertyChanged
 		{
 			this.balancer.Reset();
 			this.cpuSaver.Reset();
+			this.cpuBoostSeen = false;
 			if (this.autoThermalOn)
 				this.resetAutoThermal();
 
@@ -3213,14 +3284,19 @@ public partial class AeroController : INotifyPropertyChanged
 		if (balancing)
 		{
 			string c = cpuLimit > 0 ? $"CPU {cpuLimit / 1000.0:0.0} GHz" : "CPU free";
+			if (this.cpuMaxMhzGaming > 0)
+				c += $" (max {this.cpuMaxMhzGaming / 1000.0:0.0})";
 			string g = gpuLimit > 0 ? $"GPU {gpuLimit} MHz" : "GPU free";
+			if (this.gpuMaxMhzGaming > 0)
+				g += $" (max {this.gpuMaxMhzGaming})";
 			if (this.gpuThermalTarget)
 				g += this.autoThermalOn ? ", thermal target on (auto)" : ", thermal target on";
 			string err = this.cpuLimiter.Error ?? this.gpuLimiter.Error;
 			this.LimitStatus = err != null
 				? $"Auto balance problem: {err}"
 				: $"Auto balance: {c}, {g}{memNote} · CPU {this.CpuTemperature:F0} °C, GPU {this.GpuTemperature:F0} °C (target {target} °C) · {this.balancer.Reason}"
-				  + (this.frameRateCpuSaver && this.cpuSaver.Reason.Length > 0 ? $" · CPU saver: {this.cpuSaver.Reason}" : "");
+				  + (this.frameRateCpuSaver && this.balancer.CpuBoosted ? " · CPU saver: paused while the game needs the CPU"
+					  : this.frameRateCpuSaver && this.cpuSaver.Reason.Length > 0 ? $" · CPU saver: {this.cpuSaver.Reason}" : "");
 			this.LimitError = err != null;
 			return;
 		}
@@ -3869,6 +3945,7 @@ public partial class AeroController : INotifyPropertyChanged
 			this.GpuMemMhzGaming = Math.Max(0, s.GpuMemMhzGaming);
 			this.FrameRateTarget = Math.Max(0, s.FrameRateTarget);
 			this.LearnCpuFloor = s.LearnCpuFloor;
+			this.GpuPowerConfig = s.GpuTurbo; // Set in the firmware on the next update if it changed.
 		}
 		finally
 		{
@@ -4053,7 +4130,23 @@ public partial class AeroController : INotifyPropertyChanged
 					{
 						Debug.WriteLine($"Could not read GPU settings: {ex}");
 					}
+
+					// Only tells whether Turbo can be set; the choice itself is AeroCtl's (per profile).
+					if (gpuCaps.PowerConfigSupported != false)
+					{
+						try
+						{
+							await gpuCaps.GetPowerConfigAsync();
+						}
+						catch (Exception ex)
+						{
+							Debug.WriteLine($"Could not check GPU Turbo: {ex}");
+						}
+					}
 				}
+
+				this.GpuPowerConfigSupported = gpuCaps.PowerConfigSupported == true;
+				await this.applyGpuTurboAsync(gpuCaps);
 			}
 
 			await this.applyPendingThermalTargetAsync();
@@ -4066,13 +4159,11 @@ public partial class AeroController : INotifyPropertyChanged
 
 					// Default to true for undetermined support status.
 					this.GpuAiBoostSupported = newGpu.AiBoostSupported ?? true;
-					this.GpuPowerConfigSupported = newGpu.PowerConfigSupported ?? true;
 					this.GpuDynamicBoostSupported = newGpu.DynamicBoostSupported ?? true;
 					this.GpuThermalTargetSupported = newGpu.ThermalTargetSupported ?? true;
 
-					// Update GPU settings for those that are supported.
+					// Update GPU settings for those that are supported. (Turbo isn't read back: AeroCtl keeps it.)
 					this.GpuAiBoost = this.GpuAiBoostSupported && await newGpu.GetAiBoostEnabledAsync();
-					this.GpuPowerConfig = this.GpuPowerConfigSupported && await newGpu.GetPowerConfigAsync();
 					this.GpuDynamicBoost = this.GpuDynamicBoostSupported && await newGpu.GetDynamicBoostAsync();
 					this.GpuThermalTarget = this.GpuThermalTargetSupported && await newGpu.GetThermalTargetEnabledAsync();
 
