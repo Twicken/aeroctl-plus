@@ -2142,6 +2142,7 @@ public partial class AeroController : INotifyPropertyChanged
 				this.balancer.NoteLoading();
 
 			string why = null;
+			bool threadMaxed = false;
 			int earlier = 0;
 			double earlierUse = 0.0;
 			foreach ((DateTime Time, double Use) q in this.quickGpu)
@@ -2156,16 +2157,19 @@ public partial class AeroController : INotifyPropertyChanged
 			if (gpu < 50.0 && earlier >= 8 && earlierUse / earlier >= 85.0)
 				why = "GPU suddenly idle (a loading screen or a CPU-heavy moment)";
 			else if (thread is >= 90.0 && gpu < 85.0 && this.gameThreadsTrusted)
+			{
 				why = $"the game's busiest thread at {thread:F0}% (waiting for the CPU)";
+				threadMaxed = true;
+			}
 
-			if (why == null || !this.balancer.BoostNow(why))
+			if (why == null || !this.balancer.BoostNow(why, threadMaxed))
 				return;
 
 			this.cpuLimiter.Apply(this.balancer.CpuCap, this.lastCpuClock);
 			if (now - this.quickLogged > TimeSpan.FromSeconds(20))
 			{
 				this.quickLogged = now;
-				AeroLog.Write($"CPU to full speed at once: {why}");
+				AeroLog.Write($"Quick CPU check: {this.balancer.Reason}");
 			}
 		}
 		catch (Exception ex)
@@ -3468,6 +3472,8 @@ public partial class AeroController : INotifyPropertyChanged
 			this.cpuBoostSeen = this.balancer.CpuBoosted;
 			if (boostOver && this.balancer.CpuLimited)
 				this.cpuSaver.Release();
+			if (boostOver)
+				AeroLog.Write($"CPU-heavy moment over: {this.balancer.Reason}");
 
 			if (this.frameRateCpuSaver && this.BalanceAllowsCpuSlowing && this.balancer.CpuBoosted)
 			{

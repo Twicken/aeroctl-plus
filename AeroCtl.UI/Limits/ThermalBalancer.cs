@@ -34,9 +34,10 @@ public readonly record struct BalancerInputs(
 /// </list>
 /// The profile's max CPU and GPU speeds while gaming are its top speeds: auto balance works below them and never above
 /// (a lower top means less heat and steadier clocks). And when a game turns CPU-heavy (e.g. Path of Exile 2 going from a
-/// fight into town, or a loading screen), the CPU goes straight to its top speed instead of a step at a time, and eases
-/// back down to where it was once the GPU is the busy one again. The controller's quick checks between updates (GPU
-/// suddenly idle, or the game's busiest thread maxed out) can start that sooner, see <see cref="BoostNow"/>.
+/// fight into town, or a loading screen), the CPU goes straight to its top speed instead of a step at a time, then
+/// looks for the lowest speed that keeps the GPU fully busy, back down to where it was once the GPU is the bottleneck
+/// at that speed. The controller's quick checks between updates (GPU suddenly idle, or the game's busiest thread maxed
+/// out) can start that sooner, see <see cref="BoostNow"/>.
 /// </summary>
 public sealed class ThermalBalancer
 {
@@ -114,19 +115,16 @@ public sealed class ThermalBalancer
 	// The CPU's quick way back up when the game turns CPU-heavy (see updateCpuBoost).
 	private DateTime cpuBoundSince = DateTime.MaxValue;
 	private DateTime cpuBoundSeen = DateTime.MinValue;
-	private DateTime gpuBackSince = DateTime.MaxValue;
-	private DateTime gpuBackSeen = DateTime.MinValue;
+
 	private int boostRestore;
 	private bool cpuBoost;
-	private int easeTo;
 	private DateTime loadingSeen = DateTime.MinValue;
 
-	// After a CPU-heavy moment: did slowing the CPU back down cost frames? (See checkEasing.)
-	private readonly System.Collections.Generic.Queue<(DateTime Time, double Fps)> frames = new();
-	private double fpsAtFullSpeed;
-	private DateTime easingWatchUntil = DateTime.MinValue;
-	private DateTime noEasingUntil = DateTime.MinValue;
-	private int easingFailures;
+	// In a CPU-heavy moment: the search for the lowest CPU speed that keeps the GPU fully busy (see searchCpu).
+	private readonly System.Collections.Generic.Queue<(DateTime Time, double Fps, double Gpu, double? Thread)> moment = new();
+	private DateTime nextSearch = DateTime.MinValue;
+	private DateTime noSearchDownUntil = DateTime.MinValue;
+	private int searchUps;
 
 	/// <summary>
 	/// CPU cap in MHz, or 0 for none.
@@ -147,7 +145,7 @@ public sealed class ThermalBalancer
 	/// Whether the CPU is running at its top speed because the game turned CPU-heavy (see <see cref="updateCpuBoost"/>).
 	/// Other things that slow the CPU (the CPU saver) step aside meanwhile.
 	/// </summary>
-	public bool CpuBoosted => this.cpuBoost || this.easeTo > 0;
+	public bool CpuBoosted => this.cpuBoost;
 
 	/// <summary>
 	/// Where the time comes from (replaceable for replaying a performance log).
@@ -167,17 +165,13 @@ public sealed class ThermalBalancer
 		this.gpuTop = gpuCeiling;
 		this.cpuBoundSince = DateTime.MaxValue;
 		this.cpuBoundSeen = DateTime.MinValue;
-		this.gpuBackSince = DateTime.MaxValue;
-		this.gpuBackSeen = DateTime.MinValue;
 		this.boostRestore = 0;
 		this.cpuBoost = false;
-		this.easeTo = 0;
 		this.loadingSeen = DateTime.MinValue;
-		this.frames.Clear();
-		this.fpsAtFullSpeed = 0.0;
-		this.easingWatchUntil = DateTime.MinValue;
-		this.noEasingUntil = DateTime.MinValue;
-		this.easingFailures = 0;
+		this.moment.Clear();
+		this.nextSearch = DateTime.MinValue;
+		this.noSearchDownUntil = DateTime.MinValue;
+		this.searchUps = 0;
 		this.cpuHoldUntil = DateTime.MinValue;
 		this.cpuLimitedSince = DateTime.MaxValue;
 		this.gpuLimitedSince = DateTime.MaxValue;
@@ -311,8 +305,9 @@ public sealed class ThermalBalancer
 				this.cutCpu(i, 200);
 				this.Reason = $"CPU at {i.CpuTemperature:F0} °C, slowing it";
 			}
-			else if (cpuBound && this.cpuCap < this.cpuTop)
+			else if (cpuBound && this.cpuCap < this.cpuTop && !this.cpuBoost)
 			{
+				// (In a CPU-heavy moment the search sees to this, see searchCpu.)
 				this.cpuCap += 300;
 				this.Reason = "GPU waiting for the CPU, speeding the CPU up";
 
@@ -477,7 +472,6 @@ public sealed class ThermalBalancer
 			if (this.cpuCap >= this.cpuTop || this.cpuCap > cpuTop)
 				this.cpuCap = cpuTop;
 			this.boostRestore = Math.Min(this.boostRestore, cpuTop);
-			this.easeTo = Math.Min(this.easeTo, cpuTop);
 			this.cpuTop = cpuTop;
 		}
 
@@ -492,17 +486,41 @@ public sealed class ThermalBalancer
 
 	/// <summary>
 	/// The game suddenly needs the CPU (seen by the quick checks between updates: the GPU suddenly idle, or the game's
-	/// busiest thread maxed out): full speed now. Returns whether it changed anything.
+	/// busiest thread maxed out): full speed now. Already in a CPU-heavy moment, with the CPU held lower by the search
+	/// for the lowest speed that keeps the GPU busy (see searchCpu), a maxed-out game thread (<paramref name="threadMaxed"/>)
+	/// means the search went a bit too low, or a short burst of work: 600 MHz up at once instead (at most every 2 s),
+	/// and the search doesn't try lower for a while. Returns whether it changed anything.
 	/// </summary>
-	public bool BoostNow(string why)
+	public bool BoostNow(string why, bool threadMaxed = false)
 	{
 		DateTime now = this.Clock();
-		if (this.CpuLimited || this.cpuCap > this.cpuTop - 300)
+		if (this.CpuLimited)
+			return false;
+
+		if (this.cpuBoost && threadMaxed)
+		{
+			if (this.cpuCap >= this.cpuTop || now - this.lastQuickStep < TimeSpan.FromSeconds(2))
+				return false;
+
+			this.lastQuickStep = now;
+			this.cpuCap = Math.Min(this.cpuTop, this.cpuCap + 600);
+			this.noSearchDownUntil = Max(this.noSearchDownUntil, now + TimeSpan.FromSeconds(10));
+			this.nextSearch = now + TimeSpan.FromSeconds(3);
+			this.moment.Clear(); // Judged afresh at the new speed.
+			this.Reason = $"{why}: CPU up to {this.cpuCap / 1000.0:0.0} GHz";
+			return true;
+		}
+
+		if (this.cpuCap > this.cpuTop - 300)
 			return false;
 
 		this.startBoost(now, why);
 		return true;
 	}
+
+	private DateTime lastQuickStep = DateTime.MinValue;
+
+	private static DateTime Max(DateTime a, DateTime b) => a > b ? a : b;
 
 	/// <summary>
 	/// A loading screen is showing (GPU nearly idle, frame rate collapsed). The CPU stays at full speed until a while
@@ -512,76 +530,18 @@ public sealed class ThermalBalancer
 
 	private void startBoost(DateTime now, string why)
 	{
-		this.easeTo = 0;
 		if (!this.cpuBoost)
 			this.boostRestore = this.cpuCap;
 		this.cpuBoost = true;
 		this.cpuCap = this.cpuTop;
 		this.cpuHoldUntil = now + TimeSpan.FromSeconds(15);
 		this.lastCpu = now;
-		this.gpuBackSince = DateTime.MaxValue;
+		this.nextSearch = now + TimeSpan.FromSeconds(5);
+		this.noSearchDownUntil = now + TimeSpan.FromSeconds(5);
+		this.searchUps = 0;
 		this.Reason = this.cpuTop >= cpuCeiling
 			? $"{why}: CPU straight to full speed"
 			: $"{why}: CPU straight to {this.cpuTop / 1000.0:0.0} GHz (the profile's max)";
-	}
-
-	/// <summary>
-	/// While the CPU eases back down after a CPU-heavy moment (and 15 s after): if the frame rate falls more than 10%
-	/// below what it was at full speed, the game still needs the CPU (still in town, just with the GPU busy too: in
-	/// Path of Exile 2 a town ran 71 fps at 3.6 GHz and 60 fps at 2.2 GHz, where a fight ran the same at both). Then
-	/// the CPU goes back up to 900 MHz above where the frames gave way (not full speed: at 4 GHz the same town was
-	/// GPU-bound and the CPU's heat cost the GPU its clock), and no easing down again for a minute (two, three on
-	/// further tries). Returns whether it did.
-	/// </summary>
-	private bool checkEasing(DateTime now)
-	{
-		if (now >= this.easingWatchUntil || this.fpsAtFullSpeed <= 0.0)
-		{
-			if (this.easingWatchUntil != DateTime.MinValue && now >= this.easingWatchUntil)
-			{
-				// Eased down without losing frames: it was the right call.
-				this.easingWatchUntil = DateTime.MinValue;
-				this.easingFailures = 0;
-			}
-
-			return false;
-		}
-
-		double fpsNow = this.averageFps(now, 3);
-		if (fpsNow <= 0.0 || fpsNow >= 0.9 * this.fpsAtFullSpeed)
-			return false;
-
-		this.easingFailures = Math.Min(this.easingFailures + 1, 3);
-		this.easingWatchUntil = DateTime.MinValue;
-		this.noEasingUntil = now + TimeSpan.FromMinutes(this.easingFailures);
-		this.easeTo = 0;
-
-		// Still CPU-heavy, but it needs about the speed where the frames gave way (the frame rate arrives a second or
-		// two late), not necessarily full speed: the rest of the heat is better left to the GPU.
-		int at = this.cpuCap;
-		this.cpuBoost = true;
-		this.cpuCap = Math.Max(this.cpuCap, Math.Min(this.cpuTop, (at + 900) / 100 * 100));
-		this.cpuHoldUntil = this.noEasingUntil;
-		this.lastCpu = now;
-		this.gpuBackSince = DateTime.MaxValue;
-		this.Reason = $"frame rate fell from {this.fpsAtFullSpeed:F0} to {fpsNow:F0} fps as the CPU slowed to {at / 1000.0:0.0} GHz (still CPU-heavy): CPU held at {this.cpuCap / 1000.0:0.0} GHz";
-		return true;
-	}
-
-	private double averageFps(DateTime now, int seconds)
-	{
-		double sum = 0.0;
-		int count = 0;
-		foreach ((DateTime Time, double Fps) f in this.frames)
-		{
-			if (now - f.Time <= TimeSpan.FromSeconds(seconds))
-			{
-				sum += f.Fps;
-				count++;
-			}
-		}
-
-		return count >= 2 ? sum / count : 0.0;
 	}
 
 	/// <summary>
@@ -590,19 +550,11 @@ public sealed class ThermalBalancer
 	/// into town, a loading screen), stepping it back up 300 MHz every 3 s took 15–30 s of low frame rates (seen in
 	/// the 14 Dec performance log). So once the GPU has clearly been waiting for the CPU for 3 s (or sooner, through the
 	/// quick checks, see <see cref="BoostNow"/>), the CPU goes straight to its top speed (the profile's max while gaming,
-	/// or full speed). Once the GPU has been the busy one again for 5 s with the CPU no longer near busy (and not within
-	/// 10 s of a loading screen), it eases back down to the speed it had before, 300 MHz a second, instead of heating the
-	/// shared heat pipes for the next 20–30 s; unless that costs frames (see checkEasing).
+	/// or full speed). From 10 s after any loading screen, it then looks for the lowest speed that keeps the GPU fully
+	/// busy (see searchCpu), and the moment is over once that's back down at the speed it had before.
 	/// </summary>
 	private void updateCpuBoost(BalancerInputs i, DateTime now, bool cpuBound, bool gpuBusy)
 	{
-		if (i.Fps is double fps && fps > 0.0)
-			this.frames.Enqueue((now, fps));
-		while (this.frames.Count > 0 && now - this.frames.Peek().Time > TimeSpan.FromSeconds(8))
-			this.frames.Dequeue();
-		if (this.checkEasing(now))
-			return;
-
 		// Waiting on the CPU, with gaps of up to 2 s allowed (the readings jump around).
 		if (cpuBound)
 		{
@@ -615,26 +567,10 @@ public sealed class ThermalBalancer
 			this.cpuBoundSince = DateTime.MaxValue;
 		}
 
-		// After a boost: down a step (300 MHz) a second rather than all at once, so a moment that needs the CPU again
-		// soon after lands softly. Needing it again stops the easing.
-		if (this.easeTo > 0)
-		{
-			if (cpuBound || this.CpuLimited)
-			{
-				this.easeTo = 0;
-			}
-			else
-			{
-				this.cpuCap = Math.Max(this.easeTo, this.cpuCap - 300);
-				this.cpuHoldUntil = now + TimeSpan.FromSeconds(3);
-				this.lastCpu = now;
-				if (this.cpuCap <= this.easeTo)
-					this.easeTo = 0;
-			}
-		}
-
 		if (!this.cpuBoost)
 		{
+			this.moment.Clear();
+
 			// Clearly CPU-heavy: for 3 s, with the GPU's average use well down too, so a dip of a second or two in a
 			// fight doesn't count. (With spare GPU capacity the CPU is handled by shareCooling instead. The quick checks
 			// between updates usually get there first, see BoostNow.)
@@ -653,60 +589,118 @@ public sealed class ThermalBalancer
 			return;
 		}
 
-		// Still CPU-heavy: keep the speed (no cuts for GPU heat meanwhile), and full speed if held below it and the
-		// GPU is clearly waiting for the CPU again.
-		if (cpuBound && this.cpuHoldUntil < now + TimeSpan.FromSeconds(10))
-			this.cpuHoldUntil = now + TimeSpan.FromSeconds(10);
+		if (i.GpuUse is double gpuNow)
+			this.moment.Enqueue((now, i.Fps ?? 0.0, gpuNow, i.GameThread));
+		while (this.moment.Count > 0 && now - this.moment.Peek().Time > TimeSpan.FromSeconds(3.5))
+			this.moment.Dequeue();
+
+		// Clearly waiting on the CPU again while held below full speed: full speed.
 		if (cpuBound && this.cpuCap <= this.cpuTop - 300 && this.cpuBoundSince != DateTime.MaxValue
 		    && now - this.cpuBoundSince >= TimeSpan.FromSeconds(3))
+		{
 			this.startBoost(now, "GPU waiting for the CPU");
-
-		// The GPU is the busy one again (e.g. back into a fight) and the CPU has room: back to where it was, easing
-		// down. Not until 10 s after a loading screen, though.
-		// "Room": the game's busiest thread well under busy (when known; at full speed other programs keep some core
-		// or other near 100%, which used to keep the CPU at full speed long after a town), else no core near busy.
-		bool cpuRoom = (i.GameThread is double thread ? thread < 75.0 : (i.CpuBusiestCore ?? 0.0) < 90.0) && (i.CpuUse ?? 0.0) < 85.0;
-		bool afterLoading = now - this.loadingSeen < TimeSpan.FromSeconds(10);
-		if (afterLoading || now < this.noEasingUntil)
-		{
-			this.gpuBackSince = DateTime.MaxValue;
-			if (afterLoading && this.cpuHoldUntil < now + TimeSpan.FromSeconds(3))
-				this.cpuHoldUntil = now + TimeSpan.FromSeconds(3);
 			return;
 		}
 
-		// For 5 s, gaps of up to 2 s allowed (the readings jump around).
-		bool back = gpuBusy && !cpuBound && cpuRoom;
-		if (back)
+		// Full speed until 10 s after a loading screen (a town is at its busiest right after you arrive).
+		if (now - this.loadingSeen < TimeSpan.FromSeconds(10))
 		{
-			if (this.gpuBackSince == DateTime.MaxValue)
-				this.gpuBackSince = now;
-			this.gpuBackSeen = now;
-		}
-		else if (now - this.gpuBackSeen > TimeSpan.FromSeconds(2))
-		{
-			this.gpuBackSince = DateTime.MaxValue;
-		}
-
-		if (!back || this.gpuBackSince == DateTime.MaxValue || now - this.gpuBackSince < TimeSpan.FromSeconds(5))
-			return;
-
-		int restoreTo = Math.Min(this.cpuCap, Math.Max(this.boostRestore, Math.Min(CpuFloor, this.cpuTop)));
-		this.cpuBoost = false;
-		this.gpuBackSince = DateTime.MaxValue;
-		if (restoreTo < this.cpuCap)
-		{
-			// Watch the frame rate on the way down (and for a little while after).
-			this.fpsAtFullSpeed = this.averageFps(now, 5);
-			this.easingWatchUntil = now + TimeSpan.FromSeconds(Math.Ceiling((this.cpuCap - restoreTo) / 300.0) + 15);
-			this.easeTo = restoreTo;
-			this.cpuCap = Math.Max(restoreTo, this.cpuCap - 300);
 			this.cpuHoldUntil = now + TimeSpan.FromSeconds(3);
-			this.lastCpu = now;
-			if (this.cpuCap <= restoreTo)
-				this.easeTo = 0;
-			this.Reason = $"GPU busy again: CPU easing back down to {restoreTo / 1000.0:0.0} GHz";
+			this.nextSearch = now + TimeSpan.FromSeconds(3);
+			return;
 		}
+
+		this.searchCpu(i, now);
+	}
+
+	/// <summary>
+	/// During a CPU-heavy moment, every 3 s: the lowest CPU speed that keeps the GPU fully busy, from how each frame's
+	/// time splits between the two (what Path of Exile 2 shows with F1): the GPU's share is its busy %, the CPU's
+	/// share the game's busiest thread's busy %.
+	/// <list type="bullet">
+	/// <item>GPU fully busy (95% or more) with the game thread short of maxed out (under 85%): the GPU is the
+	/// bottleneck, so CPU speed beyond that is only heat in the shared heat pipes (and power Dynamic Boost takes from
+	/// the GPU). Down a step: 300 MHz with plenty of room (game thread under 70%), 200 under 80%, else 100. (The game
+	/// thread's % hardly changes with CPU speed while the GPU is the bottleneck, since part of it is waiting for the
+	/// GPU, so it can't say how low the CPU can go; the GPU's busy % can.)</item>
+	/// <item>The GPU waiting for the CPU (GPU under 92% with the game thread at 65% or more, or GPU under 88%): up
+	/// 300 MHz, and no step down for 15 s, then 30 s each further time in the moment: the edge has been found, so no
+	/// more trying below it every few seconds. (A maxed-out game thread between updates goes up 600 MHz at once and
+	/// pauses the search 10 s, see <see cref="BoostNow"/>: often a short burst of work.)</item>
+	/// </list>
+	/// Back down at the speed it had before the moment, with the GPU fully busy: the moment is over. (In Path of Exile
+	/// 2's towns, 15 Dec: 84 fps at 2.4–2.9 GHz with the GPU 95% busy, the same as at 3.0–3.5 GHz, and 78.5 fps above
+	/// 3.5 GHz, the GPU then losing more to the CPU's heat than it gained.)
+	/// </summary>
+	private void searchCpu(BalancerInputs i, DateTime now)
+	{
+		this.cpuHoldUntil = now + TimeSpan.FromSeconds(3); // No other CPU changes meanwhile.
+		if (now < this.nextSearch || this.moment.Count < 2)
+			return;
+		this.nextSearch = now + TimeSpan.FromSeconds(3);
+		this.lastCpu = now;
+
+		double gpu = 0.0, fps = 0.0;
+		double threadSum = 0.0;
+		int threads = 0, frames = 0;
+		foreach ((DateTime Time, double Fps, double Gpu, double? Thread) m in this.moment)
+		{
+			gpu += m.Gpu;
+			if (m.Fps > 0.0)
+			{
+				fps += m.Fps;
+				frames++;
+			}
+
+			if (m.Thread is double t)
+			{
+				threadSum += t;
+				threads++;
+			}
+		}
+
+		gpu /= this.moment.Count;
+		double? thread = threads >= 2 ? threadSum / threads : null;
+		string split = frames > 0 && thread is double th
+			? $" (per frame: GPU {gpu / 100.0 * 1000.0 / (fps / frames):F1} ms, CPU {th / 100.0 * 1000.0 / (fps / frames):F1} ms of {1000.0 / (fps / frames):F1})"
+			: $" (GPU {gpu:F0}% busy{(thread is double t2 ? $", game thread {t2:F0}%" : "")})";
+
+		// Start from the speed it's actually running at, not a cap above it.
+		int running = (int)(i.CpuClock ?? this.cpuCap) / 100 * 100;
+		bool waiting = thread is double busy ? gpu < 92.0 && busy >= 65.0 || gpu < 88.0 : gpu < 90.0;
+		bool gpuBound = gpu >= 95.0 && (thread is double room ? room < 85.0 : (i.CpuBusiestCore ?? 0.0) < 90.0);
+		int floor = Math.Min(Math.Max(this.boostRestore, Math.Min(CpuFloor, this.cpuTop)), this.cpuTop);
+
+		if (waiting)
+		{
+			if (this.cpuCap < this.cpuTop)
+			{
+				this.cpuCap = Math.Min(this.cpuTop, this.cpuCap + 300);
+				this.Reason = $"CPU-heavy moment, GPU waiting for the CPU{split}: CPU up to {this.cpuCap / 1000.0:0.0} GHz";
+			}
+
+			// The search went too low: no trying below this for 15 s, then 30 s.
+			this.searchUps++;
+			this.noSearchDownUntil = now + TimeSpan.FromSeconds(this.searchUps > 1 ? 30 : 15);
+			return;
+		}
+
+		if (!gpuBound || now < this.noSearchDownUntil)
+			return;
+
+		int from = Math.Min(this.cpuCap, Math.Max(running, floor));
+		int next = from - (thread is double light ? light < 70.0 ? 300 : light < 80.0 ? 200 : 100 : 200);
+		if (next <= floor)
+		{
+			// The GPU is fully busy at the speed it had before: the CPU-heavy moment is over.
+			this.cpuCap = floor;
+			this.cpuBoost = false;
+			this.Reason = $"GPU the bottleneck again{split}: CPU-heavy moment over, CPU back to {floor / 1000.0:0.0} GHz";
+			return;
+		}
+
+		this.cpuCap = next;
+		this.Reason = $"CPU-heavy moment, GPU the bottleneck{split}: CPU down to {next / 1000.0:0.0} GHz (looking for the lowest speed that keeps the GPU busy)";
 	}
 
 	/// <summary>
