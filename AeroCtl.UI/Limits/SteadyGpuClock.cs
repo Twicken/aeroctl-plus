@@ -18,9 +18,13 @@ namespace AeroCtl.UI.Limits;
 /// So: when the clock keeps dropping at the heat limit (3 drops of 90 MHz or more within 20 s of busy GPU), the cap
 /// goes to about the average clock of those 20 s; if it still drops with the cap, the cap goes down another 30–90 MHz
 /// (to the average, but no more than 90 MHz at a time, so one bad stretch doesn't throw it far down). When the GPU has
-/// then run at the cap for 30 s without reaching the heat limit, the cap goes up: 15 MHz, 30 when it's 3 °C or more
-/// under the limit, 60 when 5 °C or more. Not in the first 90 s after a cut, and for 5 minutes not back up to a clock
-/// that kept dropping. It settles at the highest clock that doesn't set NVIDIA off.
+/// then run at the cap while clearly cool (3 °C or more under the heat limit), the cap goes up 15 MHz every 10 s (30
+/// when 5 °C or more under); closer to the limit, 15 MHz after 30 s without reaching it (the temperature lags the
+/// clock by tens of seconds, so climbing fast right up to the limit overshoots and sets NVIDIA off). So it gets to
+/// what the cooling can hold within a minute or three (it used to take 15 MHz every 30–45 s all the way: 7 minutes
+/// from 810 to 945 MHz in Path of Exile 2, 15 Dec).
+/// Not in the first 60 s after a cut, and for 3 minutes not back up to a clock that kept dropping. It settles at the
+/// highest clock that doesn't set NVIDIA off.
 ///
 /// Where NVIDIA's heat limit is: the driver's own figure for this GPU is 87 °C ("target temperature"), but on the Aero
 /// 15 XC its thermal slowdown starts at 83–85 °C. So it's learned from when the driver says it's slowing the GPU for
@@ -47,9 +51,10 @@ public sealed class SteadyGpuClock
 	private const int dropsToCut = 3;
 	private static readonly TimeSpan window = TimeSpan.FromSeconds(20);
 	private static readonly TimeSpan settle = TimeSpan.FromSeconds(20);
-	private static readonly TimeSpan raiseWindow = TimeSpan.FromSeconds(30);
-	private static readonly TimeSpan noRaiseAfterCut = TimeSpan.FromSeconds(90);
-	private static readonly TimeSpan rememberDrops = TimeSpan.FromMinutes(5);
+	private static readonly TimeSpan keep = TimeSpan.FromSeconds(30);
+	private static readonly TimeSpan raiseWindow = TimeSpan.FromSeconds(10);
+	private static readonly TimeSpan noRaiseAfterCut = TimeSpan.FromSeconds(60);
+	private static readonly TimeSpan rememberDrops = TimeSpan.FromMinutes(3);
 
 	/// <summary>
 	/// The cap and what goes with it, for one kind of moment (usual, or the CPU at full speed).
@@ -74,6 +79,7 @@ public sealed class SteadyGpuClock
 	private DateTime rampEnd = DateTime.MinValue;
 	private double previousClock;
 	private int rampCap; // On the way back up to the usual cap (0 = not).
+	private DateTime lastRaise = DateTime.MinValue;
 	private bool boostedApplied; // Whether the CPU-heavy moment's cap has taken over (NVIDIA started cutting).
 	private int startCap;
 	private bool learned;
@@ -183,6 +189,7 @@ public sealed class SteadyGpuClock
 		this.rampEnd = DateTime.MinValue;
 		this.previousClock = 0.0;
 		this.rampCap = 0;
+		this.lastRaise = DateTime.MinValue;
 		this.boostedApplied = false;
 		this.startCap = 0;
 		this.learned = false;
@@ -280,7 +287,7 @@ public sealed class SteadyGpuClock
 
 		double clock = gpuClock.Value;
 		this.samples.Add((time, clock, heatLimited, gpuTemp));
-		this.samples.RemoveAll(s => time - s.Time > raiseWindow);
+		this.samples.RemoveAll(s => time - s.Time > keep);
 		if (heatLimited && gpuTemp >= 78.0)
 			this.HeatTemperature = Math.Clamp(this.HeatTemperature + 0.05 * (gpuTemp - this.HeatTemperature), 80.0, 87.0);
 
@@ -331,15 +338,15 @@ public sealed class SteadyGpuClock
 
 				c.DroppedAt = was > 0 ? was : roundDown(recent.Max(s => s.Clock));
 				c.Cap = Math.Max(minCap, was > 0 ? Math.Max(Math.Min(was - 2 * step, average), was - 6 * step) : average);
-				if (ceiling > 0 && c.Cap >= ceiling)
-					c.Cap = Math.Max(minCap, roundDown(ceiling) - 2 * step);
 				c.DropsUntil = time + rememberDrops;
 				c.RaiseFrom = time + noRaiseAfterCut;
+				if (ceiling > 0 && c.Cap >= ceiling)
+					c.Cap = Math.Max(minCap, roundDown(ceiling) - 2 * step);
 				this.judgeFrom = time + settle;
 				this.learned = true;
 				this.samples.Clear();
 				this.Holding = true;
-				string moment = cpuBoosted ? " (with the CPU at full speed)" : "";
+				string moment = cpuBoosted ? " (CPU-heavy moment)" : "";
 				this.Reason = $"the clock kept dropping at NVIDIA's heat limit ({this.HeatTemperature:F0} °C){moment}: held at {c.Cap} MHz";
 				this.Change = was > 0
 					? $"Steady GPU clock: {c.Cap} MHz{moment} (still dropping at NVIDIA's heat limit at {was} MHz)"
@@ -348,22 +355,28 @@ public sealed class SteadyGpuClock
 			}
 		}
 
-		// --- 30 s at the cap without reaching the heat limit: up ---
-		if (c.Cap <= 0 || time < c.RaiseFrom || this.samples.Count < 20 || time - this.samples[0].Time < raiseWindow - TimeSpan.FromSeconds(5))
+		// --- At the cap without reaching the heat limit: up (quickly while clearly cool) ---
+		if (c.Cap <= 0 || time < c.RaiseFrom)
 			return;
 
-		double hottest = this.samples.Max(s => s.Temp);
-		bool cool = this.samples.All(s => !s.Heat) && hottest <= this.HeatTemperature - 0.5;
-		bool atCap = this.samples.Count(s => s.Clock >= c.Cap - 2 * step) >= 0.8 * this.samples.Count;
-		if (!cool || !atCap)
+		List<(DateTime Time, double Clock, bool Heat, double Temp)> since = this.samples.Where(s => s.Time > this.lastRaise).ToList();
+		if (since.Count < 8 || time - since[0].Time < raiseWindow - TimeSpan.FromSeconds(2))
+			return;
+
+		double hottest = since.Max(s => s.Temp);
+		double headroom = this.HeatTemperature - hottest;
+		bool atCap = since.Count(s => s.Clock >= c.Cap - 2 * step) >= 0.8 * since.Count;
+		bool noHeat = since.All(s => !s.Heat);
+		bool quick = headroom >= 3.0;
+		bool slowOk = headroom >= 1.0 && time - since[0].Time >= keep - TimeSpan.FromSeconds(2);
+		if (!noHeat || !atCap || !(quick || slowOk))
 		{
-			if (!cool)
+			if (!noHeat || headroom < 1.0)
 				this.Reason = $"held at {c.Cap} MHz, just under NVIDIA's heat limit";
 			return;
 		}
 
-		double headroom = this.HeatTemperature - hottest;
-		int next = c.Cap + (headroom >= 5.0 ? 4 * step : headroom >= 3.0 ? 2 * step : step);
+		int next = c.Cap + (headroom >= 5.0 ? 2 * step : step);
 		if (time < c.DropsUntil && next >= c.DroppedAt)
 			next = c.DroppedAt - step;
 		if (next <= c.Cap)
@@ -373,7 +386,7 @@ public sealed class SteadyGpuClock
 		}
 
 		this.learned = true;
-		this.samples.Clear();
+		this.lastRaise = time;
 		c.RaiseFrom = time + raiseWindow;
 		if (ceiling > 0 && next >= ceiling)
 		{

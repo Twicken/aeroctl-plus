@@ -3449,7 +3449,8 @@ public partial class AeroController : INotifyPropertyChanged
 			this.balancer.LearnedFloor = this.learnCpuFloor ? learnedFloor : 0;
 			this.balancer.Update(
 				new BalancerInputs(this.CpuTemperature, this.GpuTemperature, this.lastCpuUse, this.lastCpuBusiest,
-					this.lastCpuClock, this.lastGpuUse, this.lastGpuClock, this.LastFrames?.Fps),
+					this.lastCpuClock, this.lastGpuUse, this.lastGpuClock, this.LastFrames?.Fps,
+					this.gameThreadsTrusted ? this.gameThreads.BusiestLastSecond : null),
 				this.balancePriority / 100.0, gpuTarget, this.balancerCpuTarget, this.gpuThermalTarget,
 				this.cpuMaxMhzGaming, minLimit(this.gpuMaxMhzGaming, steadyCap), this.steadyGpu.Holding);
 
