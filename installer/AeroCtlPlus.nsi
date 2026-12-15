@@ -18,11 +18,12 @@ ${StrStr}
 ${UnStrStr}
 
 !define APPNAME "AeroCtl Plus"
-!define APPVERSION "1.7.5"
+!define APPVERSION "1.7.8"
 !define EXENAME "AeroCtlPlus.exe"
 !define TASKNAME "AeroCtl Plus"
 !define OLDTASK "AeroCtl"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\AeroCtlPlus"
+!define POWERPLAN "ed9378bf-c3c9-49f0-b4b0-1035e9a519ea" ; AeroCtl's own power plan (Limits\AeroPowerPlan.cs)
 !define REPOURL "https://github.com/Twicken/aeroctl-plus"
 !define WMIKEY "SYSTEM\CurrentControlSet\Services\WmiAcpi"
 
@@ -36,7 +37,7 @@ BrandingText "${APPNAME} ${APPVERSION}"
 ShowInstDetails show
 ShowUninstDetails show
 
-VIProductVersion "1.7.5.0"
+VIProductVersion "1.7.8.0"
 VIAddVersionKey "ProductName" "${APPNAME}"
 VIAddVersionKey "FileDescription" "${APPNAME} setup"
 VIAddVersionKey "FileVersion" "${APPVERSION}"
@@ -247,6 +248,16 @@ Section "Uninstall"
 	SetShellVarContext all
 
 	nsExec::ExecToLog '"$SYSDIR\schtasks.exe" /Delete /TN "${TASKNAME}" /F'
+
+	; AeroCtl's own power plan (AeroCtl puts the previous plan back when it closes; Balanced if it's still in use).
+	nsExec::ExecToStack '"$SYSDIR\cmd.exe" /c $SYSDIR\powercfg.exe /getactivescheme | $SYSDIR\find.exe /i ${POWERPLAN}'
+	Pop $0
+	Pop $1
+	${If} $0 == 0
+		nsExec::ExecToLog '"$SYSDIR\powercfg.exe" /setactive 381b4222-f694-41f0-9685-ff5bb260df2e'
+	${EndIf}
+	nsExec::ExecToLog '"$SYSDIR\powercfg.exe" /delete ${POWERPLAN}'
+
 	ReadRegDWORD $0 HKLM "${UNINSTKEY}" "DisabledOldTask"
 	${If} $0 == 1
 		nsExec::ExecToLog '"$SYSDIR\schtasks.exe" /Change /TN "${OLDTASK}" /ENABLE'

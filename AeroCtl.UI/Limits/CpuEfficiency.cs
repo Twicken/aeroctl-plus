@@ -150,7 +150,8 @@ public sealed class CpuEfficiency
 		{
 			foreach ((string key, uint[] values) in this.originals)
 			{
-				if (Guid.TryParse(key, out Guid scheme) && values is { Length: 4 })
+				// (A plan that's gone, e.g. removed with Gigabyte Control Center, has nothing to put back.)
+				if (Guid.TryParse(key, out Guid scheme) && values is { Length: 4 } && AeroPowerPlan.Exists(scheme))
 					writeAll(scheme, values);
 			}
 

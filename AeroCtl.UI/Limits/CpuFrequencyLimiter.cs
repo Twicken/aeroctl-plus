@@ -36,6 +36,11 @@ public sealed class CpuFrequencyLimiter
 	/// </summary>
 	public uint AppliedState => this.state;
 
+	/// <summary>
+	/// Whether a limit below the base speed was found to have no effect (the CPU still at its base speed).
+	/// </summary>
+	public bool BelowBaseIgnored { get; private set; }
+
 	private readonly Dictionary<string, uint[]> originals;
 	private readonly Action saveOriginals;
 	private int lastRequested = -1;
@@ -154,6 +159,13 @@ public sealed class CpuFrequencyLimiter
 			return this.state;
 
 		this.stateSpeeds[this.state] = speed;
+
+		// Still at the base speed well below 100%: Windows isn't applying the state (e.g. something else sets the
+		// CPU's own limits). Going lower changes nothing until it suddenly does, and then far too much: stay put.
+		this.BelowBaseIgnored = this.state <= 90 && speed >= BaseMhz - 60;
+		if (this.BelowBaseIgnored)
+			return this.state;
+
 		double error = target - speed;
 		if (Math.Abs(error) <= 80.0)
 			return this.state;
@@ -213,7 +225,8 @@ public sealed class CpuFrequencyLimiter
 
 			foreach ((string key, uint[] values) in this.originals)
 			{
-				if (!Guid.TryParse(key, out Guid scheme) || values is not { Length: 2 or 4 })
+				// (A plan that's gone, e.g. removed with Gigabyte Control Center, has nothing to put back.)
+				if (!Guid.TryParse(key, out Guid scheme) || values is not { Length: 2 or 4 } || !AeroPowerPlan.Exists(scheme))
 					continue;
 
 				write(scheme, procFreqMax, true, values[0]);

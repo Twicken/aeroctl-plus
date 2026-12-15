@@ -3097,6 +3097,87 @@ public partial class AeroController : INotifyPropertyChanged
 		}
 	}
 
+	#region Power plan
+
+	private bool ownPowerPlan = true;
+	private bool powerPlanManaged;
+
+	/// <summary>
+	/// Use AeroCtl Plus's own power plan while it runs (see <see cref="AeroPowerPlan"/>).
+	/// </summary>
+	public bool OwnPowerPlan
+	{
+		get => this.ownPowerPlan;
+		set
+		{
+			this.ownPowerPlan = value;
+			this.OnPropertyChanged();
+			if (!this.loading)
+			{
+				AeroSettings.Default.OwnPowerPlan = value;
+				AeroSettings.Save();
+				if (this.powerPlanManaged)
+					this.ApplyPowerPlan();
+			}
+		}
+	}
+
+	/// <summary>
+	/// Which power plan is in use, shown under the setting.
+	/// </summary>
+	public string PowerPlanStatus { get; private set; } = "";
+
+	/// <summary>
+	/// Switches to AeroCtl Plus's own power plan (creating it the first time), or back from it, as the setting says.
+	/// Called once at startup and when the setting changes.
+	/// </summary>
+	public void ApplyPowerPlan()
+	{
+		this.powerPlanManaged = true;
+		try
+		{
+			if (this.ownPowerPlan)
+			{
+				Guid? before = AeroPowerPlan.Use(out bool created);
+				if (before is Guid b)
+				{
+					// (After a crash ours is still active: keep the plan remembered from before it.)
+					AeroSettings.Default.PowerPlanBefore = b.ToString();
+					AeroSettings.Save();
+					AeroLog.Write($"Power plan: {(created ? "created and switched to" : "switched to")} \"{AeroPowerPlan.Name}\" (was \"{AeroPowerPlan.NameOf(b)}\")");
+				}
+
+				this.PowerPlanStatus = $"In use: {AeroPowerPlan.Name}. The plan before it comes back when AeroCtl closes.";
+			}
+			else
+			{
+				this.leavePowerPlan();
+				this.PowerPlanStatus = $"In use: {AeroPowerPlan.NameOf(AeroPowerPlan.Active)}.";
+			}
+		}
+		catch (Exception ex)
+		{
+			this.PowerPlanStatus = $"Couldn't set up the power plan: {ex.Message}";
+			AeroLog.Write($"Power plan problem: {ex.Message}");
+		}
+
+		this.OnPropertyChanged(nameof(this.PowerPlanStatus));
+	}
+
+	private void leavePowerPlan()
+	{
+		Guid? before = Guid.TryParse(AeroSettings.Default.PowerPlanBefore, out Guid b) ? b : null;
+		if (AeroPowerPlan.Leave(before) is Guid back)
+			AeroLog.Write($"Power plan: back to \"{AeroPowerPlan.NameOf(back)}\"");
+		if (AeroSettings.Default.PowerPlanBefore != null)
+		{
+			AeroSettings.Default.PowerPlanBefore = null;
+			AeroSettings.Save();
+		}
+	}
+
+	#endregion
+
 	private readonly FrameRateCpuSaver cpuSaver = new();
 	private bool frameRateCpuSaver;
 
@@ -3456,7 +3537,7 @@ public partial class AeroController : INotifyPropertyChanged
 					this.lastCpuClock, this.lastGpuUse, this.lastGpuClock, this.LastFrames?.Fps,
 					this.gameThreadsTrusted ? this.gameThreads.BusiestLastSecond : null),
 				this.balancePriority / 100.0, gpuTarget, this.balancerCpuTarget, this.gpuThermalTarget,
-				this.cpuMaxMhzGaming, minLimit(this.gpuMaxMhzGaming, steadyCap), this.steadyGpu.Holding);
+				this.cpuMaxMhzGaming, minLimit(this.gpuMaxMhzGaming, steadyCap), this.steadyGpu.Holding, this.gpuThermalThrottling);
 
 			cpuLimit = this.balancer.CpuCap;
 			gpuLimit = this.balancer.GpuCap;
@@ -3466,14 +3547,16 @@ public partial class AeroController : INotifyPropertyChanged
 
 			// Optional: while heat holds the GPU back, slow the CPU further if it has room (never higher than auto
 			// balance), so its heat goes to the GPU. Not with "CPU first".
-			// When the CPU's quick way up ends because the GPU now has spare capacity (rather than being busy again),
-			// the saver's old limit from before would pull the CPU straight back down: drop it.
+			// When a CPU-heavy moment ends, the saver's old limit from before it would pull the CPU straight down from
+			// where the moment ended (e.g. 2.5 to 1.6 GHz just after leaving town, 15 Dec: 66 then 49 fps until the
+			// quick checks sent it back up). Drop it: the saver works its way down again, checking as it goes.
 			bool boostOver = this.cpuBoostSeen && !this.balancer.CpuBoosted;
 			this.cpuBoostSeen = this.balancer.CpuBoosted;
-			if (boostOver && this.balancer.CpuLimited)
-				this.cpuSaver.Release();
 			if (boostOver)
-				AeroLog.Write($"CPU-heavy moment over: {this.balancer.Reason}");
+			{
+				this.cpuSaver.Release();
+				AeroLog.Write(this.balancer.Reason.Contains("moment over") ? this.balancer.Reason : $"CPU-heavy moment over: {this.balancer.Reason}");
+			}
 
 			if (this.frameRateCpuSaver && this.BalanceAllowsCpuSlowing && this.balancer.CpuBoosted)
 			{
@@ -3482,7 +3565,8 @@ public partial class AeroController : INotifyPropertyChanged
 			}
 			else if (this.frameRateCpuSaver && this.BalanceAllowsCpuSlowing)
 			{
-				bool gpuHeldByHeat = (this.balancer.GpuEased && this.balancer.GpuCap is > 0 and < 1500 || this.gpuThermalTarget || this.steadyGpu.Holding)
+				bool gpuHeldByHeat = (this.balancer.GpuEased && this.balancer.GpuCap is > 0 and < 1500 || this.gpuThermalTarget || this.steadyGpu.Holding
+				                      || this.balancer.GpuAtHeatLimit)
 				                     && !this.balancer.CpuLimited;
 				this.cpuSaver.Update(this.lastGpuUse, this.lastCpuBusiest, this.lastCpuUse, this.lastCpuClock, cpuLimit, gpuHeldByHeat);
 				if (this.cpuSaver.Cap > 0)
@@ -3552,7 +3636,8 @@ public partial class AeroController : INotifyPropertyChanged
 				? $"Auto balance problem: {err}"
 				: $"Auto balance: {c}, {g}{memNote} · CPU {this.CpuTemperature:F0} °C, GPU {this.GpuTemperature:F0} °C (target {target} °C) · {this.balancer.Reason}"
 				  + (this.frameRateCpuSaver && this.balancer.CpuBoosted ? " · CPU saver: paused while the game needs the CPU"
-					  : this.frameRateCpuSaver && this.cpuSaver.Reason.Length > 0 ? $" · CPU saver: {this.cpuSaver.Reason}" : "");
+					  : this.frameRateCpuSaver && this.cpuSaver.Reason.Length > 0 ? $" · CPU saver: {this.cpuSaver.Reason}" : "")
+				  + (cpuLimit is > 0 and < 2200 && this.cpuLimiter.BelowBaseIgnored ? " · Windows isn't applying CPU limits below 2.2 GHz (power plan)" : "");
 			this.LimitError = err != null;
 			return;
 		}
@@ -3580,6 +3665,8 @@ public partial class AeroController : INotifyPropertyChanged
 			gpu = $"GPU capped at {gpuLimit} MHz";
 
 		this.LimitStatus = $"{cpu} · {gpu}{memNote}";
+		if (cpuLimit > 0 && this.cpuLimiter.BelowBaseIgnored)
+			this.LimitStatus += " · Windows isn't applying CPU limits below 2.2 GHz (power plan)";
 		if (this.cpuEfficiency.Error != null)
 			this.LimitStatus += $" · CPU power saving failed: {this.cpuEfficiency.Error}";
 		this.LimitError = this.cpuLimiter.Error != null || this.cpuEfficiency.Error != null || (gpuLimit > 0 && this.gpuLimiter.Error != null);
@@ -4183,6 +4270,7 @@ public partial class AeroController : INotifyPropertyChanged
 			this.AutoBalanceThermalTarget = s.AutoBalanceThermalTarget;
 			this.GpuClockOffsetMhz = s.GpuClockOffset;
 			this.CpuPowerSaving = s.CpuPowerSaving;
+			this.OwnPowerPlan = s.OwnPowerPlan;
 			this.FrameRateCpuSaver = s.FrameRateCpuSaver;
 			this.BalancePriority = s.BalancePriority;
 			this.CpuTempTarget = s.CpuTempTarget is 0 or (>= 70 and <= 100) ? s.CpuTempTarget : 85;
@@ -4575,6 +4663,17 @@ public partial class AeroController : INotifyPropertyChanged
 		// Leave the CPU and GPU unlimited when AeroCtl isn't running, and the power plan as it was.
 		this.cpuLimiter.Restore();
 		this.cpuEfficiency.Restore();
+		if (this.powerPlanManaged && this.ownPowerPlan)
+		{
+			try
+			{
+				this.leavePowerPlan();
+			}
+			catch (Exception ex)
+			{
+				Debug.WriteLine($"Could not put the power plan back: {ex}");
+			}
+		}
 
 		if (this.offsetApplied != 0)
 		{

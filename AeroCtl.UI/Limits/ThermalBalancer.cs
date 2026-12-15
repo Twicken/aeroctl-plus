@@ -142,6 +142,14 @@ public sealed class ThermalBalancer
 	public bool GpuEased => this.gpuCap < this.gpuTop;
 
 	/// <summary>
+	/// Whether NVIDIA's own heat limit has been slowing the GPU in the last 10 s (with the GPU hot: the driver also
+	/// reports it at a game's start with the GPU still cool).
+	/// </summary>
+	public bool GpuAtHeatLimit => this.Clock() - this.lastHeatLimit < TimeSpan.FromSeconds(10);
+
+	private DateTime lastHeatLimit = DateTime.MinValue;
+
+	/// <summary>
 	/// Whether the CPU is running at its top speed because the game turned CPU-heavy (see <see cref="updateCpuBoost"/>).
 	/// Other things that slow the CPU (the CPU saver) step aside meanwhile.
 	/// </summary>
@@ -198,11 +206,14 @@ public sealed class ThermalBalancer
 	/// <param name="gpuMax">The profile's max GPU clock while gaming, or the steady GPU clock if lower (MHz, 0 = none).</param>
 	/// <param name="steadyClockHolding">Whether the steady GPU clock (<see cref="SteadyGpuClock"/>) is what holds the GPU
 	/// back right now: it's at its heat limit, just kept under it.</param>
+	/// <param name="gpuHeatLimited">Whether NVIDIA's heat limit is slowing the GPU in this reading.</param>
 	public void Update(BalancerInputs i, double gpuPriority, int gpuTarget, int cpuTarget, bool thermalTargetOn = false,
-		int cpuMax = 0, int gpuMax = 0, bool steadyClockHolding = false)
+		int cpuMax = 0, int gpuMax = 0, bool steadyClockHolding = false, bool gpuHeatLimited = false)
 	{
 		DateTime now = this.Clock();
 		this.setTops(cpuMax, gpuMax);
+		if (gpuHeatLimited && i.GpuTemperature >= 78.0)
+			this.lastHeatLimit = now;
 
 		double gpuUse = i.GpuUse ?? 0.0;
 		double gpuOver = i.GpuTemperature - gpuTarget;
@@ -226,8 +237,12 @@ public sealed class ThermalBalancer
 		// shows how much it's being held back. A busy GPU then counts as being at its limit: the CPU keeps giving up
 		// heat and power (Dynamic Boost hands it to the GPU), which is what worked best by hand. Same while the steady
 		// GPU clock holds the GPU just under NVIDIA's heat limit (its temperature then stays a little under the target
-		// however much heat the CPU sends its way); the CPU giving up heat lets that clock go up.
-		bool gpuHeld = (thermalTargetOn || steadyClockHolding) && gpuBusy;
+		// however much heat the CPU sends its way); the CPU giving up heat lets that clock go up. And while NVIDIA's own
+		// heat limit is slowing it: that starts at 83–85 °C on this GPU, under the 87 °C NVIDIA states, so the
+		// temperature alone looked like room to spare (15 Dec: the CPU crept from 2.2 to 4.9 GHz, 100 MHz at a time,
+		// with the GPU at 83–84 °C and slowed by the heat limit, costing 10–15 fps).
+		bool heatLimited = this.GpuAtHeatLimit;
+		bool gpuHeld = (thermalTargetOn || steadyClockHolding || heatLimited) && gpuBusy;
 
 		// GPU use averaged over a few seconds, so single readings (or NVIDIA's brief slowdowns) don't flip the mode.
 		double dt = this.lastUpdate == DateTime.MinValue ? 1.0 : Math.Clamp((now - this.lastUpdate).TotalSeconds, 0.1, 10.0);
@@ -322,12 +337,15 @@ public sealed class ThermalBalancer
 				this.Reason = this.cpuCap <= CpuFloor
 					? "CPU at its lowest; GPU heat handled by its own clock"
 					: gpuOver < -1.0
-						? steadyClockHolding && !thermalTargetOn
-							? "GPU at its steady clock (just under NVIDIA's heat limit), giving it the CPU's share of the cooling"
-							: "GPU held back by the thermal target, giving it the CPU's share of the cooling"
+						? thermalTargetOn
+							? "GPU held back by the thermal target, giving it the CPU's share of the cooling"
+							: steadyClockHolding
+								? "GPU at its steady clock (just under NVIDIA's heat limit), giving it the CPU's share of the cooling"
+								: "GPU slowed by NVIDIA's heat limit, giving it the CPU's share of the cooling"
 						: "GPU near its limit, giving it the CPU's share of the cooling";
 			}
-			else if (cpuOver <= -4.0 && (cpuFirst || gpuOver <= -4.0) && !gpuHeld && this.cpuCap < this.cpuTop)
+			else if (cpuOver <= -4.0 && (cpuFirst || gpuOver <= -4.0 && !heatLimited) && !gpuHeld && this.cpuCap < this.cpuTop
+			         && !this.cpuBoost) // (In a CPU-heavy moment the search sees to the CPU's speed, see searchCpu.)
 			{
 				this.cpuCap += 100;
 				this.Reason = "Cool enough, giving the CPU some speed back";
@@ -623,14 +641,15 @@ public sealed class ThermalBalancer
 	/// the GPU). Down a step: 300 MHz with plenty of room (game thread under 70%), 200 under 80%, else 100. (The game
 	/// thread's % hardly changes with CPU speed while the GPU is the bottleneck, since part of it is waiting for the
 	/// GPU, so it can't say how low the CPU can go; the GPU's busy % can.)</item>
-	/// <item>The GPU waiting for the CPU (GPU under 92% with the game thread at 65% or more, or GPU under 88%): up
+	/// <item>The GPU waiting for the CPU (GPU under 94% with the game thread at 65% or more, or GPU under 88%): up
 	/// 300 MHz, and no step down for 15 s, then 30 s each further time in the moment: the edge has been found, so no
 	/// more trying below it every few seconds. (A maxed-out game thread between updates goes up 600 MHz at once and
 	/// pauses the search 10 s, see <see cref="BoostNow"/>: often a short burst of work.)</item>
 	/// </list>
-	/// Back down at the speed it had before the moment, with the GPU fully busy: the moment is over. (In Path of Exile
-	/// 2's towns, 15 Dec: 84 fps at 2.4–2.9 GHz with the GPU 95% busy, the same as at 3.0–3.5 GHz, and 78.5 fps above
-	/// 3.5 GHz, the GPU then losing more to the CPU's heat than it gained.)
+	/// Back down at the speed it had before the moment, with the GPU still fully busy 3 s later: the moment is over.
+	/// (In Path of Exile 2's towns, 15 Dec: 84 fps at 2.4–2.9 GHz with the GPU 95% busy, the same as at 3.0–3.5 GHz,
+	/// and 78.5 fps above 3.5 GHz, the GPU then losing more to the CPU's heat than it gained. In the busiest town the
+	/// edge was 2.7–2.8 GHz: the GPU 89–93% busy at 2.5–2.7, hence waiting counted from under 94%.)
 	/// </summary>
 	private void searchCpu(BalancerInputs i, DateTime now)
 	{
@@ -666,8 +685,8 @@ public sealed class ThermalBalancer
 			: $" (GPU {gpu:F0}% busy{(thread is double t2 ? $", game thread {t2:F0}%" : "")})";
 
 		// Start from the speed it's actually running at, not a cap above it.
-		int running = (int)(i.CpuClock ?? this.cpuCap) / 100 * 100;
-		bool waiting = thread is double busy ? gpu < 92.0 && busy >= 65.0 || gpu < 88.0 : gpu < 90.0;
+		int running = (int)Math.Round((i.CpuClock ?? this.cpuCap) / 100.0) * 100; // 2495 MHz measured = 2.5 GHz
+		bool waiting = thread is double busy ? gpu < 94.0 && busy >= 65.0 || gpu < 88.0 : gpu < 90.0;
 		bool gpuBound = gpu >= 95.0 && (thread is double room ? room < 85.0 : (i.CpuBusiestCore ?? 0.0) < 90.0);
 		int floor = Math.Min(Math.Max(this.boostRestore, Math.Min(CpuFloor, this.cpuTop)), this.cpuTop);
 
@@ -689,16 +708,17 @@ public sealed class ThermalBalancer
 			return;
 
 		int from = Math.Min(this.cpuCap, Math.Max(running, floor));
-		int next = from - (thread is double light ? light < 70.0 ? 300 : light < 80.0 ? 200 : 100 : 200);
-		if (next <= floor)
+		if (from <= floor)
 		{
-			// The GPU is fully busy at the speed it had before: the CPU-heavy moment is over.
+			// The GPU still fully busy at the speed it had before: the CPU-heavy moment is over.
 			this.cpuCap = floor;
 			this.cpuBoost = false;
 			this.Reason = $"GPU the bottleneck again{split}: CPU-heavy moment over, CPU back to {floor / 1000.0:0.0} GHz";
 			return;
 		}
 
+		// Down to that speed at most, and the moment only ends once the GPU has stayed fully busy there.
+		int next = Math.Max(floor, from - (thread is double light ? light < 70.0 ? 300 : light < 80.0 ? 200 : 100 : 200));
 		this.cpuCap = next;
 		this.Reason = $"CPU-heavy moment, GPU the bottleneck{split}: CPU down to {next / 1000.0:0.0} GHz (looking for the lowest speed that keeps the GPU busy)";
 	}

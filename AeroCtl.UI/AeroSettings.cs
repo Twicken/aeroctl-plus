@@ -106,6 +106,16 @@ public class AeroSettings
 	public Dictionary<string, uint[]> CpuFrequencyOriginals { get; set; } = new();
 
 	/// <summary>
+	/// Use AeroCtl Plus's own power plan while it runs (see <see cref="Limits.AeroPowerPlan"/>).
+	/// </summary>
+	public bool OwnPowerPlan { get; set; } = true;
+
+	/// <summary>
+	/// The power plan that was active before AeroCtl switched to its own, to put back when it closes.
+	/// </summary>
+	public string PowerPlanBefore { get; set; }
+
+	/// <summary>
 	/// Outside games, let the CPU slow down when it isn't busy.
 	/// </summary>
 	public bool CpuPowerSaving { get; set; } = true;

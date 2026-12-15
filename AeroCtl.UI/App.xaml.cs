@@ -30,7 +30,7 @@ public partial class App
 	/// <summary>
 	/// AeroCtl Plus's version (shown in the window and the events log; the setup has its own copy in AeroCtlPlus.nsi).
 	/// </summary>
-	public const string Version = "1.7.5";
+	public const string Version = "1.7.8";
 
 	private const int notificationTimeout = 3000;
 	private const string messengerName = "AeroCtl.Messenger";
@@ -149,6 +149,7 @@ public partial class App
 		this.aero = new Aero();
 		this.controller = new AeroController(this.aero);
 		this.controller.Load();
+		this.controller.ApplyPowerPlan();
 
 		// Record which firmware features this laptop supports (read-only, once per version).
 		_ = FirmwareReport.WriteOnceAsync(this.aero);

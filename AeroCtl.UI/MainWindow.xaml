@@ -319,9 +319,15 @@
 										           Visibility="{Binding Path=Controller.SteadyGpuClock, Converter={StaticResource BoolVisConv}}" />
 
 										<CheckBox Margin="0 6 0 0" IsChecked="{Binding Controller.CpuPowerSaving}"
-										          ToolTip="Gigabyte's power plan keeps the CPU at full speed all the time when plugged in, even when it's doing nothing (about 20 W on this laptop). With this on, AeroCtl lets the CPU slow down when it isn't busy (minimum processor state 5%, balanced energy preference) and puts the plan's full-speed settings back while a game runs. Only Windows power plan settings are changed; unticking this or closing AeroCtl puts them back.">
+										          ToolTip="AeroCtl's power plan (like Gigabyte's) keeps the CPU at full speed all the time when plugged in, even when it's doing nothing (about 20 W on this laptop). With this on, AeroCtl lets the CPU slow down when it isn't busy (minimum processor state 5%, balanced energy preference) and puts the plan's full-speed settings back while a game runs. Only Windows power plan settings are changed; unticking this or closing AeroCtl puts them back.">
 											Save CPU power when not gaming
 										</CheckBox>
+										<CheckBox Margin="0 6 0 0" IsChecked="{Binding Controller.OwnPowerPlan}"
+										          ToolTip="Like Gigabyte Control Center, AeroCtl uses its own Windows power plan while it runs: a copy of Windows' High performance plan called 'AeroCtl Plus', created the first time. Without it, Windows' Balanced plan is used with Windows' power mode (Best performance etc.) laid over it, which overrides the processor state AeroCtl uses for CPU limits below 2.2 GHz (the CPU saver's lowest steps). The plan that was active before comes back when AeroCtl closes or this is unticked; uninstalling AeroCtl removes the plan.">
+											Use AeroCtl's own power plan
+										</CheckBox>
+										<TextBlock Margin="20 0 0 0" Style="{StaticResource DimText}" TextWrapping="Wrap"
+										           Text="{Binding Path=Controller.PowerPlanStatus, Mode=OneWay}" />
 
 										<CheckBox Margin="0 8 0 0" IsChecked="{Binding Controller.AutoBalance}"
 										          ToolTip="While a game runs, AeroCtl shares the cooling between CPU and GPU: it runs the CPU only as fast as the game needs (less heat, and more power for the GPU), speeds it back up when the GPU starts waiting for it, and eases the GPU's clock to hold its max temperature; the slider decides how. It can also turn the thermal target on while the GPU is the bottleneck and near its limit, and off again when the game becomes CPU-limited. The 'while gaming' CPU and GPU limits above are its top speeds: it works below them, never above.">
