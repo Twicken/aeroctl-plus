@@ -310,6 +310,14 @@
 											</CheckBox>
 										</Grid>
 
+										<CheckBox Margin="0 6 0 0" IsChecked="{Binding Controller.SteadyGpuClock}"
+										          ToolTip="At NVIDIA's heat limit (about 83 °C here) the driver cuts the GPU's clock hard for a second or two, the GPU cools a little, the clock jumps back, and the frame rate swings with it. With this on, AeroCtl watches for that and caps the clock at about what it averages, then raises it a step at a time while the GPU stays under the limit: it settles on the highest clock the cooling can hold steadily. With auto balance, the CPU gives up its share of the cooling meanwhile (per the slider), so that clock can go higher. Works below the 'while gaming' GPU limit (set it to No limit to let this find the clock). Remembered per game as the start for next time. Each profile has its own.">
+											Find a steady GPU clock while gaming
+										</CheckBox>
+										<TextBlock Margin="20 0 0 0" Style="{StaticResource DimText}" TextWrapping="Wrap"
+										           Text="{Binding Path=Controller.SteadyGpuStatus, Mode=OneWay}"
+										           Visibility="{Binding Path=Controller.SteadyGpuClock, Converter={StaticResource BoolVisConv}}" />
+
 										<CheckBox Margin="0 6 0 0" IsChecked="{Binding Controller.CpuPowerSaving}"
 										          ToolTip="Gigabyte's power plan keeps the CPU at full speed all the time when plugged in, even when it's doing nothing (about 20 W on this laptop). With this on, AeroCtl lets the CPU slow down when it isn't busy (minimum processor state 5%, balanced energy preference) and puts the plan's full-speed settings back while a game runs. Only Windows power plan settings are changed; unticking this or closing AeroCtl puts them back.">
 											Save CPU power when not gaming

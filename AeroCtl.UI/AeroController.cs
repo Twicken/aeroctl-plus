@@ -58,7 +58,7 @@ public partial class AeroController : INotifyPropertyChanged
 	private DateTime autoThermalLightSince = DateTime.MaxValue;
 	private DateTime autoThermalOnAt;
 	private bool gpuQueried;
-	private double? lastGpuUse, lastGpuClock, lastCpuUse, lastCpuBusiest, lastCpuClock;
+	private double? lastGpuUse, lastGpuClock, lastCpuUse, lastCpuBusiest, lastCpuClock, lastGpuDieTemp;
 	private DateTime lastCpuLimitLog = DateTime.MinValue;
 	private DateTime lastGpuLimitLog = DateTime.MinValue;
 
@@ -1988,6 +1988,7 @@ public partial class AeroController : INotifyPropertyChanged
 				this.startSession();
 				this.resetAutoThermal();
 				this.refreshCpuFloorStatus();
+				this.startQuickChecks();
 
 				// Also when both use the software fan: it switches from the desktop curve to the gaming one.
 				if (this.gameFanProfile != this.fanProfile || this.gameFanProfile == FanProfile.Software)
@@ -2023,6 +2024,7 @@ public partial class AeroController : INotifyPropertyChanged
 				this.resetAutoThermal();
 				this.balancer.Reset();
 				this.cpuSaver.Reset();
+				this.startQuickChecks();
 				if (this.gameFanProfile != this.fanProfile || this.gameFanProfile == FanProfile.Software)
 					this.FanProfileInvalid = true;
 				this.requestThermalTarget();
@@ -2037,6 +2039,7 @@ public partial class AeroController : INotifyPropertyChanged
 			case GameModeTransition.Ended:
 			{
 				GameSession finished = this.finishSession();
+				this.stopQuickChecks();
 				FanProfile wasEffective = this.gameFanOverride ? this.fanProfile : this.gameFanProfile;
 				if (wasEffective != this.fanProfile || this.fanProfile == FanProfile.Software)
 					this.FanProfileInvalid = true;
@@ -2060,6 +2063,115 @@ public partial class AeroController : INotifyPropertyChanged
 		this.GameModeStatus = this.autoGameMode ? this.gameWatcher.Status : "Off";
 		this.OnPropertyChanged(nameof(this.GameGpuHint));
 		this.OnPropertyChanged(nameof(this.CanSetGameGpuPreference));
+	}
+
+	#endregion
+
+	#region Quick CPU checks
+
+	// Four times a second while a game runs, between the once-a-second updates: has the game suddenly started waiting
+	// for the CPU? Then auto balance gives it full speed straight away (ThermalBalancer.BoostNow) instead of at the
+	// next update or three. Cheap readings only: the GPU's use from the NVIDIA driver, and the game's threads.
+	private System.Windows.Threading.DispatcherTimer quickTimer;
+	private readonly GameThreadMonitor gameThreads = new();
+	private readonly Queue<(DateTime Time, double Use)> quickGpu = new();
+	private double threadWhileGpuBusy;
+	private int quickTick;
+	private DateTime quickLogged = DateTime.MinValue;
+
+	/// <summary>
+	/// Whether the game's busiest thread can be taken as "the CPU holding the game back": not when it's about as busy
+	/// while the GPU is maxed out too (a thread that spins while it waits, which some games have).
+	/// </summary>
+	private bool gameThreadsTrusted => this.threadWhileGpuBusy < 90.0;
+
+	private void startQuickChecks()
+	{
+		if (this.quickTimer == null)
+		{
+			this.quickTimer = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Normal)
+			{
+				Interval = TimeSpan.FromMilliseconds(250)
+			};
+			this.quickTimer.Tick += (_, _) => this.quickCheck();
+		}
+
+		this.quickGpu.Clear();
+		this.gameThreads.Reset();
+		this.threadWhileGpuBusy = 0.0;
+		this.quickTimer.Start();
+	}
+
+	private void stopQuickChecks()
+	{
+		this.quickTimer?.Stop();
+		this.quickGpu.Clear();
+		this.gameThreads.Reset();
+	}
+
+	private void quickCheck()
+	{
+		if (!this.gameWatcher.IsActive || this.gameWatcher.GamePid is not int pid)
+			return;
+
+		try
+		{
+			// The game's threads twice a second (Windows counts their time in steps of about 16 ms: shorter would be
+			// too coarse).
+			if (++this.quickTick % 2 == 0)
+				this.gameThreads.Sample(pid);
+
+			double? use = this.gpuQueried ? this.throttleMonitor.QuickGpuUtilization() : null;
+			if (use is not double gpu)
+				return;
+
+			DateTime now = DateTime.UtcNow;
+			this.quickGpu.Enqueue((now, gpu));
+			while (this.quickGpu.Count > 0 && now - this.quickGpu.Peek().Time > TimeSpan.FromSeconds(4))
+				this.quickGpu.Dequeue();
+
+			double? thread = this.gameThreads.Busiest;
+			if (gpu >= 95.0 && thread is double busyWhileGpuMaxed)
+				this.threadWhileGpuBusy += 0.02 * (busyWhileGpuMaxed - this.threadWhileGpuBusy);
+
+			if (!this.autoBalance)
+				return;
+
+			// A loading screen: GPU nearly idle and hardly any frames (the frame rate arrives up to a second late).
+			if (gpu < 40.0 && this.LastFrames is not { Fps: >= 25.0 })
+				this.balancer.NoteLoading();
+
+			string why = null;
+			int earlier = 0;
+			double earlierUse = 0.0;
+			foreach ((DateTime Time, double Use) q in this.quickGpu)
+			{
+				if (now - q.Time >= TimeSpan.FromSeconds(1))
+				{
+					earlier++;
+					earlierUse += q.Use;
+				}
+			}
+
+			if (gpu < 50.0 && earlier >= 8 && earlierUse / earlier >= 85.0)
+				why = "GPU suddenly idle (a loading screen or a CPU-heavy moment)";
+			else if (thread is >= 90.0 && gpu < 85.0 && this.gameThreadsTrusted)
+				why = $"the game's busiest thread at {thread:F0}% (waiting for the CPU)";
+
+			if (why == null || !this.balancer.BoostNow(why))
+				return;
+
+			this.cpuLimiter.Apply(this.balancer.CpuCap, this.lastCpuClock);
+			if (now - this.quickLogged > TimeSpan.FromSeconds(20))
+			{
+				this.quickLogged = now;
+				AeroLog.Write($"CPU to full speed at once: {why}");
+			}
+		}
+		catch (Exception ex)
+		{
+			Debug.WriteLine($"Quick CPU check failed: {ex}");
+		}
 	}
 
 	#endregion
@@ -2256,16 +2368,24 @@ public partial class AeroController : INotifyPropertyChanged
 			FpsLow = frames?.OnePercentLow,
 			CpuLimitMhz = this.cpuLimiter.AppliedMhz > 0 ? this.cpuLimiter.AppliedMhz : null,
 			CpuSaverMhz = this.cpuSaver.Cap > 0 ? this.cpuSaver.Cap : null,
+			GameThreadBusy = gaming ? this.gameThreads.BusiestLastSecond : null,
+			CpuBoost = gaming && this.autoBalance && this.balancer.CpuBoosted,
 		};
 		this.throttleMonitor.WriteLog(sample);
 		this.recordSecond(sample, frames, gaming, cpuTemp, gpuSensorTemp);
 
 		this.gpuThermalThrottling = sample.IsGpuThermalThrottling;
 		this.lastGpuUse = sample.GpuUtilization;
+		this.lastGpuDieTemp = sample.GpuSkipped ? null : sample.GpuTemperature;
 		this.lastGpuClock = sample.GpuSkipped ? null : sample.GpuClockMhz;
 		this.learnStockTop(sample);
 		this.lastCpuUse = sample.CpuUtilization;
 		this.lastCpuBusiest = sample.CpuBusiestCore;
+
+		// A game's main thread that's always busy but hops between cores shows as half busy on each of them: its own
+		// time shows it (see GameThreadMonitor).
+		if (gaming && this.gameThreadsTrusted && this.gameThreads.BusiestLastSecond is double gameThread)
+			this.lastCpuBusiest = Math.Max(this.lastCpuBusiest ?? 0.0, gameThread);
 		this.lastCpuClock = sample.CpuClockMhz;
 		this.CpuThrottling = sample.IsCpuWarning;
 		this.GpuThrottling = sample.IsGpuThermalThrottling;
@@ -2999,6 +3119,123 @@ public partial class AeroController : INotifyPropertyChanged
 		}
 	}
 
+	private bool steadyGpuClock;
+	private readonly SteadyGpuClock steadyGpu = new();
+	private readonly SteadyGpuClockStore steadyStore = new(System.IO.Path.Combine(AeroSettings.Folder, "gpu-steady-clock.json"));
+	private string steadyGame;
+
+	/// <summary>
+	/// While gaming: find the highest GPU clock the cooling can hold steadily (see <see cref="Limits.SteadyGpuClock"/>).
+	/// </summary>
+	public bool SteadyGpuClock
+	{
+		get => this.steadyGpuClock;
+		set
+		{
+			if (this.steadyGpuClock == value) return;
+			this.steadyGpuClock = value;
+			this.OnPropertyChanged();
+			if (!value)
+				this.endSteadyGpu();
+			if (!this.loading)
+			{
+				AeroSettings.Default.SteadyGpuClock = value;
+				AeroSettings.Save();
+				AeroLog.Write($"Steady GPU clock set to {(value ? "on" : "off")} by the user");
+			}
+
+			this.refreshSteadyGpuStatus();
+		}
+	}
+
+	private string steadyGpuStatus = "";
+
+	/// <summary>
+	/// What the steady GPU clock is doing, or found for the profile's games.
+	/// </summary>
+	public string SteadyGpuStatus
+	{
+		get => this.steadyGpuStatus;
+		private set
+		{
+			if (this.steadyGpuStatus == value) return;
+			this.steadyGpuStatus = value;
+			this.OnPropertyChanged();
+		}
+	}
+
+	/// <summary>
+	/// Runs the steady GPU clock for this second. Returns its cap (MHz, 0 = none).
+	/// </summary>
+	private int updateSteadyGpu(bool gaming)
+	{
+		string game = this.gameWatcher.GameName;
+		if (!gaming || !this.steadyGpuClock || game == null)
+		{
+			if (this.steadyGame != null)
+			{
+				this.endSteadyGpu();
+				this.refreshSteadyGpuStatus();
+			}
+
+			return 0;
+		}
+
+		if (!string.Equals(this.steadyGame, game, StringComparison.OrdinalIgnoreCase))
+		{
+			this.endSteadyGpu();
+			this.steadyGame = game;
+			this.steadyGpu.Start(this.steadyStore.Get(game));
+		}
+
+		int was = this.steadyGpu.Cap;
+		int ceiling = this.gpuMaxMhzGaming > 0 ? Math.Min(this.gpuMaxMhzGaming, this.stockTopMhz) : this.stockTopMhz;
+		// The GPU chip's own temperature (the one NVIDIA's heat limit goes by), else the laptop's sensor.
+		this.steadyGpu.Update(this.lastGpuUse, this.lastGpuClock, this.lastGpuDieTemp ?? this.GpuTemperature, this.gpuThermalThrottling,
+			ceiling, this.autoBalance && this.balancer.CpuBoosted);
+		if (this.steadyGpu.Change is string change)
+			AeroLog.Write(change);
+		if (this.steadyGpu.Cap != was)
+			this.steadyStore.Set(game, this.steadyGpu.Learned);
+
+		this.refreshSteadyGpuStatus();
+		return this.steadyGpu.Cap;
+	}
+
+	/// <summary>
+	/// The game ended (or the steady clock was turned off): keep what was found.
+	/// </summary>
+	private void endSteadyGpu()
+	{
+		if (this.steadyGame != null)
+			this.steadyStore.Set(this.steadyGame, this.steadyGpu.Learned);
+		this.steadyGame = null;
+		this.steadyGpu.Reset();
+	}
+
+	private void refreshSteadyGpuStatus()
+	{
+		if (!this.steadyGpuClock)
+		{
+			this.SteadyGpuStatus = "";
+			return;
+		}
+
+		if (this.steadyGame != null)
+		{
+			this.SteadyGpuStatus = $"{this.steadyGame}: {this.steadyGpu.Reason}";
+			return;
+		}
+
+		AeroSettings s = AeroSettings.Default;
+		List<string> found = s.ActiveProfile >= 0 && s.ActiveProfile < s.Profiles.Count
+			? s.Profiles[s.ActiveProfile].Apps.Where(this.steadyStore.Knows).Select(g => $"{g} {this.steadyStore.Get(g)} MHz").ToList()
+			: [];
+		this.SteadyGpuStatus = found.Count > 0
+			? $"Held last time: {string.Join(", ", found)} (the start for next time)"
+			: "Nothing found yet: it starts the first time a game's clock keeps dropping at NVIDIA's heat limit.";
+	}
+
 	/// <summary>
 	/// Whether the "while gaming" thermal target box is in use (otherwise auto balance switches it itself).
 	/// </summary>
@@ -3187,6 +3424,11 @@ public partial class AeroController : INotifyPropertyChanged
 	// Whether auto balance had the CPU at its top speed for a CPU-heavy moment at the last update.
 	private bool cpuBoostSeen;
 
+	/// <summary>
+	/// The lower of two limits (MHz, 0 = none).
+	/// </summary>
+	private static int minLimit(int a, int b) => a > 0 && b > 0 ? Math.Min(a, b) : Math.Max(a, b);
+
 	private async Task updateLimitsAsync(int gpuLimit, bool gpuLimitInUse)
 	{
 		bool gaming = this.gameWatcher.IsActive;
@@ -3196,6 +3438,7 @@ public partial class AeroController : INotifyPropertyChanged
 		int target = gaming ? this.gpuTempTargetGaming : this.gpuTempTargetNormal;
 		int governorCap = 0;
 		int fixedCap = gpuLimit;
+		int steadyCap = this.updateSteadyGpu(gaming);
 
 		if (balancing)
 		{
@@ -3206,9 +3449,9 @@ public partial class AeroController : INotifyPropertyChanged
 			this.balancer.LearnedFloor = this.learnCpuFloor ? learnedFloor : 0;
 			this.balancer.Update(
 				new BalancerInputs(this.CpuTemperature, this.GpuTemperature, this.lastCpuUse, this.lastCpuBusiest,
-					this.lastCpuClock, this.lastGpuUse, this.lastGpuClock),
+					this.lastCpuClock, this.lastGpuUse, this.lastGpuClock, this.LastFrames?.Fps),
 				this.balancePriority / 100.0, gpuTarget, this.balancerCpuTarget, this.gpuThermalTarget,
-				this.cpuMaxMhzGaming, this.gpuMaxMhzGaming);
+				this.cpuMaxMhzGaming, minLimit(this.gpuMaxMhzGaming, steadyCap), this.steadyGpu.Holding);
 
 			cpuLimit = this.balancer.CpuCap;
 			gpuLimit = this.balancer.GpuCap;
@@ -3232,7 +3475,8 @@ public partial class AeroController : INotifyPropertyChanged
 			}
 			else if (this.frameRateCpuSaver && this.BalanceAllowsCpuSlowing)
 			{
-				bool gpuHeldByHeat = (this.balancer.GpuEased && this.balancer.GpuCap is > 0 and < 1500 || this.gpuThermalTarget) && !this.balancer.CpuLimited;
+				bool gpuHeldByHeat = (this.balancer.GpuEased && this.balancer.GpuCap is > 0 and < 1500 || this.gpuThermalTarget || this.steadyGpu.Holding)
+				                     && !this.balancer.CpuLimited;
 				this.cpuSaver.Update(this.lastGpuUse, this.lastCpuBusiest, this.lastCpuUse, this.lastCpuClock, cpuLimit, gpuHeldByHeat);
 				if (this.cpuSaver.Cap > 0)
 					cpuLimit = cpuLimit > 0 ? Math.Min(cpuLimit, this.cpuSaver.Cap) : this.cpuSaver.Cap;
@@ -3259,6 +3503,9 @@ public partial class AeroController : INotifyPropertyChanged
 			int cpuGovernorCap = this.cpuGovernor.Update(gaming ? this.cpuTempTarget : this.cpuTempTargetNormal, this.CpuTemperature, this.lastCpuUse, this.lastCpuClock);
 			if (cpuGovernorCap > 0)
 				cpuLimit = cpuLimit > 0 ? Math.Min(cpuLimit, cpuGovernorCap) : cpuGovernorCap;
+
+			// And the steady GPU clock.
+			gpuLimit = minLimit(gpuLimit, steadyCap);
 		}
 
 		// GPU undervolt: keep the GPU at or below its normal top speed, so the offset only ever lowers the voltage
@@ -3271,7 +3518,7 @@ public partial class AeroController : INotifyPropertyChanged
 		this.cpuLimiter.Apply(cpuLimit, this.lastCpuClock);
 		this.cpuEfficiency.Apply(this.cpuPowerSaving && !gaming, this.cpuLimiter.AppliedState);
 
-		if (gpuLimitInUse || target > 0 || balancing || this.offsetActive || this.gpuLimiter.AppliedMhz is > 0)
+		if (gpuLimitInUse || target > 0 || balancing || steadyCap > 0 || this.offsetActive || this.gpuLimiter.AppliedMhz is > 0)
 			await Task.Run(() => this.gpuLimiter.Update(gpuLimit, gpuAwake));
 
 		await this.updateMemoryAsync(gpuAwake);
@@ -3287,7 +3534,9 @@ public partial class AeroController : INotifyPropertyChanged
 			if (this.cpuMaxMhzGaming > 0)
 				c += $" (max {this.cpuMaxMhzGaming / 1000.0:0.0})";
 			string g = gpuLimit > 0 ? $"GPU {gpuLimit} MHz" : "GPU free";
-			if (this.gpuMaxMhzGaming > 0)
+			if (steadyCap > 0 && (this.gpuMaxMhzGaming <= 0 || steadyCap < this.gpuMaxMhzGaming))
+				g += $" (steady {steadyCap})";
+			else if (this.gpuMaxMhzGaming > 0)
 				g += $" (max {this.gpuMaxMhzGaming})";
 			if (this.gpuThermalTarget)
 				g += this.autoThermalOn ? ", thermal target on (auto)" : ", thermal target on";
@@ -3308,7 +3557,9 @@ public partial class AeroController : INotifyPropertyChanged
 			: cpuLimit > 0 ? $"CPU capped at {cpuLimit / 1000.0:0.0} GHz {when}" : $"CPU not limited {when}";
 
 		string gpu;
-		if (governorCap > 0 && governorCap == gpuLimit && this.gpuLimiter.Error == null)
+		if (steadyCap > 0 && steadyCap == gpuLimit && this.gpuLimiter.Error == null)
+			gpu = $"GPU held at {steadyCap} MHz (steady clock)";
+		else if (governorCap > 0 && governorCap == gpuLimit && this.gpuLimiter.Error == null)
 			gpu = $"GPU held at {governorCap} MHz to stay near {target} °C";
 		else if (target > 0 && gpuLimit <= 0)
 			gpu = fixedCap > 0 ? $"GPU capped at {fixedCap} MHz" : $"GPU free (below {target} °C)";
@@ -3945,6 +4196,7 @@ public partial class AeroController : INotifyPropertyChanged
 			this.GpuMemMhzGaming = Math.Max(0, s.GpuMemMhzGaming);
 			this.FrameRateTarget = Math.Max(0, s.FrameRateTarget);
 			this.LearnCpuFloor = s.LearnCpuFloor;
+			this.SteadyGpuClock = s.SteadyGpuClock;
 			this.GpuPowerConfig = s.GpuTurbo; // Set in the firmware on the next update if it changed.
 		}
 		finally
@@ -3958,6 +4210,7 @@ public partial class AeroController : INotifyPropertyChanged
 		this.refreshProfiles();
 		this.refreshGameSummary();
 		this.refreshCpuFloorStatus();
+		this.refreshSteadyGpuStatus();
 	}
 
 	private async Task applyFanProfileAsync()
@@ -4276,6 +4529,8 @@ public partial class AeroController : INotifyPropertyChanged
 		bool gameWasActive = this.gameWatcher.IsActive;
 		FanProfile effective = this.EffectiveFanProfile;
 		this.gameWatcher.Reset();
+		this.stopQuickChecks();
+		this.gameThreads.Dispose();
 		this.frameRate.Dispose();
 
 		if (this.swFanController != null)

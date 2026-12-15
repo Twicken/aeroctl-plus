@@ -157,6 +157,12 @@ public class AeroSettings
 	public bool GpuTurbo { get; set; }
 
 	/// <summary>
+	/// While gaming: find the highest GPU clock the cooling can hold, so NVIDIA's heat limit doesn't keep cutting the
+	/// clock and letting it jump back (see <see cref="Limits.SteadyGpuClock"/>).
+	/// </summary>
+	public bool SteadyGpuClock { get; set; }
+
+	/// <summary>
 	/// Memory speeds the NVIDIA driver offers (MHz), remembered so the choices are there while the GPU sleeps.
 	/// </summary>
 	public List<int> GpuMemoryClocks { get; set; } = new();
@@ -213,7 +219,7 @@ public class AeroSettings
 		nameof(GpuTempTargetGaming), nameof(CpuTempTarget), nameof(GpuTempTargetNormal), nameof(CpuTempTargetNormal), nameof(AutoBalance), nameof(AutoBalanceThermalTarget),
 		nameof(BalancePriority), nameof(FrameRateCpuSaver), nameof(GpuClockOffset), nameof(CpuPowerSaving),
 		nameof(GpuMemMhzNormal), nameof(GpuMemMhzGaming), nameof(FrameRateTarget), nameof(LearnCpuFloor),
-		nameof(GpuTurbo),
+		nameof(GpuTurbo), nameof(SteadyGpuClock),
 		// Keyboard lighting
 		nameof(KeyboardEffect), nameof(KeyboardPresetColor), nameof(KeyboardSpeed), nameof(KeyboardDirection),
 		nameof(KeyboardColor1), nameof(KeyboardColor2), nameof(KeyboardGameKeysColor), nameof(KeyboardHighlightGameKeys),

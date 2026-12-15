@@ -144,6 +144,16 @@ public sealed record ThrottleSample
 	/// </summary>
 	public int? CpuSaverMhz { get; init; }
 
+	/// <summary>
+	/// The game's busiest thread over the last second (%), null if unknown.
+	/// </summary>
+	public double? GameThreadBusy { get; init; }
+
+	/// <summary>
+	/// Whether auto balance had the CPU at full speed for a CPU-heavy moment.
+	/// </summary>
+	public bool CpuBoost { get; init; }
+
 	public bool IsGpuThermalThrottling => this.Gpu is GpuLimit.Thermal or GpuLimit.HardwareSlowdown;
 
 	/// <summary>
@@ -225,6 +235,27 @@ public sealed class ThrottleMonitor : IDisposable
 	/// The most recent sample.
 	/// </summary>
 	public ThrottleSample Latest { get; private set; }
+
+	/// <summary>
+	/// Just the GPU's use (%), straight from the NVIDIA driver (quick: for checks between samples). Null when the
+	/// driver isn't being asked (the GPU may be asleep).
+	/// </summary>
+	public double? QuickGpuUtilization()
+	{
+		if (!this.nvmlInitialized || this.gpuHandle == IntPtr.Zero)
+			return null;
+
+		try
+		{
+			return NvmlNative.DeviceGetUtilizationRates(this.gpuHandle, out NvmlNative.Utilization util) == NvmlNative.Success
+				? util.Gpu
+				: null;
+		}
+		catch (Exception)
+		{
+			return null;
+		}
+	}
 
 	/// <summary>
 	/// Takes a sample. Blocking (WMI and NVML calls), so call it from a background thread.
@@ -504,7 +535,7 @@ public sealed class ThrottleMonitor : IDisposable
 
 		try
 		{
-			const string header = "time,cpu_temp_c,cpu_mhz,cpu_perf_limit_pct,cpu_util_pct,cpu_state,gpu_temp_c,gpu_mhz,gpu_power_w,gpu_power_limit_w,gpu_util_pct,gpu_reasons,gpu_state,cpu_power_w,laptop_power_w,charging_w,on_battery,busiest_core_pct,intel_gpu_pct,thermal_target,gpu_boost,gpu_offset_mhz,fps,fps_1pct_low,gpu_mem_mhz,cpu_limit_mhz,cpu_saver_mhz";
+			const string header = "time,cpu_temp_c,cpu_mhz,cpu_perf_limit_pct,cpu_util_pct,cpu_state,gpu_temp_c,gpu_mhz,gpu_power_w,gpu_power_limit_w,gpu_util_pct,gpu_reasons,gpu_state,cpu_power_w,laptop_power_w,charging_w,on_battery,busiest_core_pct,intel_gpu_pct,thermal_target,gpu_boost,gpu_offset_mhz,fps,fps_1pct_low,gpu_mem_mhz,cpu_limit_mhz,cpu_saver_mhz,game_thread_pct,cpu_boost";
 
 			// A log from an older version has different columns: keep it under another name and start a new one.
 			if (!this.logHeaderChecked)
@@ -552,7 +583,9 @@ public sealed class ThrottleMonitor : IDisposable
 			line.Append(s.FpsLow?.ToString("F0", ci)).Append(',');
 			line.Append(s.GpuSkipped ? null : s.GpuMemClockMhz?.ToString("F0", ci)).Append(',');
 			line.Append(s.CpuLimitMhz?.ToString(ci)).Append(',');
-			line.Append(s.CpuSaverMhz?.ToString(ci)).AppendLine();
+			line.Append(s.CpuSaverMhz?.ToString(ci)).Append(',');
+			line.Append(s.GameThreadBusy?.ToString("F0", ci)).Append(',');
+			line.Append(s.CpuBoost ? '1' : '0').AppendLine();
 
 			File.AppendAllText(path, line.ToString());
 			this.LogError = null;
