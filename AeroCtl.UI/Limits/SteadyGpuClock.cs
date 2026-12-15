@@ -18,13 +18,16 @@ namespace AeroCtl.UI.Limits;
 /// So: when the clock keeps dropping at the heat limit (3 drops of 90 MHz or more within 20 s of busy GPU), the cap
 /// goes to about the average clock of those 20 s; if it still drops with the cap, the cap goes down another 30–90 MHz
 /// (to the average, but no more than 90 MHz at a time, so one bad stretch doesn't throw it far down). When the GPU has
-/// then run at the cap while clearly cool (3 °C or more under the heat limit), the cap goes up 15 MHz every 10 s (30
-/// when 5 °C or more under); closer to the limit, 15 MHz after 30 s without reaching it (the temperature lags the
-/// clock by tens of seconds, so climbing fast right up to the limit overshoots and sets NVIDIA off). So it gets to
-/// what the cooling can hold within a minute or three (it used to take 15 MHz every 30–45 s all the way: 7 minutes
-/// from 810 to 945 MHz in Path of Exile 2, 15 Dec).
-/// Not in the first 60 s after a cut, and for 3 minutes not back up to a clock that kept dropping. It settles at the
-/// highest clock that doesn't set NVIDIA off.
+/// then run at the cap while clearly cool (3 °C or more under the heat limit, or 1.5 °C with the temperature not
+/// rising), the cap goes up 15 MHz every 10 s (30 when 5 °C or more under); closer to the limit, 15 MHz after 30 s
+/// without reaching it (the temperature lags the clock by tens of seconds, so climbing fast right up to the limit
+/// overshoots and sets NVIDIA off). So it gets to what the cooling can hold within a minute or three (it used to take
+/// 15 MHz every 30–45 s all the way: 7 minutes from 810 to 945 MHz in Path of Exile 2, 15 Dec).
+/// Not in the first 60 s after a cut, and for 3 minutes not back up to a clock that kept dropping, unless the GPU now
+/// runs cool enough that it would stay under the limit there (about 2.5 °C per 100 MHz, from Path of Exile 2: 80 °C
+/// at 810 MHz, 83 °C at 945): most cuts come just after a CPU-heavy moment, with the heat pipes still hot from the CPU,
+/// and the GPU then settles 2–3 °C cooler (15 Dec: it took 2–15 minutes to get back to the clock it held before).
+/// It settles at the highest clock that doesn't set NVIDIA off.
 ///
 /// Where NVIDIA's heat limit is: the driver's own figure for this GPU is 87 °C ("target temperature"), but on the Aero
 /// 15 XC its thermal slowdown starts at 83–85 °C. So it's learned from when the driver says it's slowing the GPU for
@@ -55,6 +58,7 @@ public sealed class SteadyGpuClock
 	private static readonly TimeSpan raiseWindow = TimeSpan.FromSeconds(10);
 	private static readonly TimeSpan noRaiseAfterCut = TimeSpan.FromSeconds(60);
 	private static readonly TimeSpan rememberDrops = TimeSpan.FromMinutes(3);
+	private const double degreesPerMhz = 0.025; // How much hotter the GPU settles per MHz more (rough, on the safe side).
 
 	/// <summary>
 	/// The cap and what goes with it, for one kind of moment (usual, or the CPU at full speed).
@@ -367,7 +371,13 @@ public sealed class SteadyGpuClock
 		double headroom = this.HeatTemperature - hottest;
 		bool atCap = since.Count(s => s.Clock >= c.Cap - 2 * step) >= 0.8 * since.Count;
 		bool noHeat = since.All(s => !s.Heat);
-		bool quick = headroom >= 3.0;
+
+		// Temperature over the last 10 s, and whether it's still climbing (it lags the clock).
+		List<(DateTime Time, double Clock, bool Heat, double Temp)> last10 = since.Where(s => time - s.Time < raiseWindow).ToList();
+		double recentTemp = last10.Count > 0 ? last10.Average(s => s.Temp) : hottest;
+		bool rising = last10.Count >= 6
+		              && last10.Skip(last10.Count - 3).Average(s => s.Temp) - last10.Take(3).Average(s => s.Temp) >= 0.7;
+		bool quick = headroom >= 3.0 || headroom >= 1.5 && !rising;
 		bool slowOk = headroom >= 1.0 && time - since[0].Time >= keep - TimeSpan.FromSeconds(2);
 		if (!noHeat || !atCap || !(quick || slowOk))
 		{
@@ -378,7 +388,14 @@ public sealed class SteadyGpuClock
 
 		int next = c.Cap + (headroom >= 5.0 ? 2 * step : step);
 		if (time < c.DropsUntil && next >= c.DroppedAt)
-			next = c.DroppedAt - step;
+		{
+			// Cool enough now that the clock that dropped would stay under the limit: try it again.
+			if (!rising && recentTemp + degreesPerMhz * (c.DroppedAt - c.Cap) <= this.HeatTemperature - 1.0)
+				c.DropsUntil = DateTime.MinValue;
+			else
+				next = c.DroppedAt - step;
+		}
+
 		if (next <= c.Cap)
 		{
 			this.Reason = $"held at {c.Cap} MHz (it kept dropping at {c.DroppedAt} MHz a few minutes ago)";
