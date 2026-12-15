@@ -6,7 +6,7 @@ Developed and tested on a Gigabyte Aero 15 XC (SKU P75XC, Core i7-10870H, GeForc
 
 > **Disclaimer – use at your own risk.** AeroCtl Plus changes your laptop's fan, power, clock and firmware settings. I'm not responsible for any damage to your device, lost data or anything else that happens from using it. It has only been tested on my own Aero 15 XC so far, and your experience may be completely different from mine.
 
-![AeroCtl Plus 1.1 in dark mode, with a profile per game as tabs](docs/screenshot.png)
+![AeroCtl Plus 1.7.8 in dark mode, with a profile per game as tabs](docs/screenshot.png)
 
 ## Why
 
@@ -75,10 +75,12 @@ AeroCtl Plus keeps the original's settings folder (`%LOCALAPPDATA%\AeroCtl`) and
 | Switches settings automatically when a game starts | ✗ | ✗ | ✓ auto game mode |
 | Shares the cooling between CPU and GPU while gaming | ✗ | ✗ | ✓ auto balance |
 | Keeps the GPU below NVIDIA's 87 °C limit | ✗ | ✗ | ✓ eases its clock gradually |
+| Steady GPU clock instead of bouncing off NVIDIA's heat limit | ✗ | ✗ | ✓ learned per game |
+| CPU speed that follows the game (full speed when it needs it, then the lowest speed that keeps the GPU busy) | ✗ | ✗ | ✓ |
 | Max temperature for the CPU and GPU (normally and while gaming) | ✗ | ✗ | ✓ |
 | Aggressive thermal target | manual | manual | ✓ automatic, only when the GPU is the bottleneck |
 | GPU undervolt | ✗ | ✗ | ✓ with a crash watchdog that steps it down |
-| CPU idles down outside games on Gigabyte's power plan | ✗ | ✗ | ✓ |
+| Own power plan | ✓ (CPU at full speed even when idle) | ✗ | ✓ CPU idles down outside games |
 | Frame rate counter, power readout, throttle monitor, logs | ✗ | ✗ | ✓ |
 
 ## What AeroCtl Plus adds
@@ -93,7 +95,7 @@ AeroCtl Plus keeps the original's settings folder (`%LOCALAPPDATA%\AeroCtl`) and
 
 * **Auto game mode** – detects games (from GPU use, your own list of games, or full-screen apps) and switches the fan profile and Gigabyte's "aggressive thermal target" while they run, then puts everything back.
 * **Auto balance** – while gaming, shares the cooling between CPU and GPU:
-  * runs the CPU only as fast as the game needs (less heat in the shared heat pipes, more power for the GPU), and when the game turns CPU-heavy (e.g. Path of Exile 2 going from a fight into town, or a loading screen) puts it straight back to full speed, then eases it back down once the GPU is the busy one again. It checks four times a second: the GPU suddenly going idle, or the game's busiest thread maxing out (measured per thread, so a main thread that Windows moves from core to core still shows as busy), and keeps full speed until 10 s after a loading screen. Then it looks for the lowest CPU speed that keeps the GPU fully busy, from how each frame's time splits between the GPU (its busy %) and the CPU (the game's busiest thread), like Path of Exile 2's F1 overlay: down while the GPU is the bottleneck, back up as soon as the GPU waits for the CPU; the moment is over once it's back at its usual speed with the GPU still fully busy;
+  * runs the CPU only as fast as the game needs (less heat in the shared heat pipes, more power for the GPU), and when the game turns CPU-heavy (e.g. Path of Exile 2 going from a fight into town, or a loading screen) puts it straight back to full speed. It checks four times a second: the GPU suddenly going idle, or the game's busiest thread maxing out (measured per thread, so a main thread that Windows moves from core to core still shows as busy), and keeps full speed until 10 s after a loading screen. Then it looks for the lowest CPU speed that keeps the GPU fully busy, from how each frame's time splits between the GPU (its busy %) and the CPU (the game's busiest thread), like Path of Exile 2's F1 overlay: down while the GPU is the bottleneck, back up as soon as the GPU waits for the CPU; the moment is over once it's back at its usual speed with the GPU still fully busy. While NVIDIA's heat limit is slowing the GPU, the CPU gives up its heat rather than gaining speed;
   * eases the GPU's clock to stay under its max temperature (83 °C works well on the XC) instead of letting it run into NVIDIA's 87 °C limit;
   * when the GPU has spare capacity (the CPU or a frame cap sets the frame rate, e.g. Rocket League at 174 fps), slowing the GPU saves no power, so it keeps the GPU's clock up and trims the CPU instead, since the GPU's heat then mostly comes from the CPU through the shared heat pipes;
   * turns the aggressive thermal target on as a last resort, only while the GPU is the bottleneck and the fans are already at full;
@@ -130,6 +132,7 @@ AeroCtl Plus keeps the original's settings folder (`%LOCALAPPDATA%\AeroCtl`) and
 
 * Fans: normally *Custom (software)* with the quiet preset; while gaming *Custom (software)* with the anti-throttle preset.
 * Default profile (most games, including Rocket League and Path of Exile 2): auto game mode and auto balance on, more cooling for **GPU first**, max temperature while gaming CPU 80 °C and GPU 83 °C, aggressive thermal target as a last resort on.
+* GPU-heavy games that run into NVIDIA's heat limit (e.g. Path of Exile 2): a profile with auto balance on **GPU first**, the steady GPU clock on, and the CPU saver on.
 * CPU-heavy games with uncapped frame rates (e.g. CS2): a profile for the game with the slider on **CPU first**.
 * GPU undervolt: start at +100 MHz and go up 25 at a time once it has been stable for a few hours of gaming (+200 MHz on mine).
 * In GPU-heavy games, upscaling (DLSS or FSR) or a lower render scale is the biggest single frame-rate gain, because heat caps how much work the GPU can do each second.
