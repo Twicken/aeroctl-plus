@@ -1,5 +1,6 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:local="clr-namespace:AeroCtl.UI">
 	<!--
 		Control styles for AeroCtl's light and dark themes. Colours come from the palette dictionary
 		(Themes/Dark.xaml or Themes/Light.xaml) through DynamicResource, so the theme can be switched while running.
@@ -595,7 +596,11 @@
 							<ToggleButton DockPanel.Dock="Top" Style="{StaticResource ExpanderHeaderToggle}"
 							              Content="{TemplateBinding Header}"
 							              IsChecked="{Binding IsExpanded, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}" />
-							<ContentPresenter x:Name="Body" Margin="12 0 12 10" Visibility="Collapsed" />
+							<!-- The body scrolls when the window gives the section less room than it needs. -->
+							<local:SectionScrollViewer x:Name="Body" Margin="0 0 2 6" Visibility="Collapsed" Focusable="False"
+							                           VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+								<ContentPresenter Margin="12 0 10 4" />
+							</local:SectionScrollViewer>
 						</DockPanel>
 					</Border>
 					<ControlTemplate.Triggers>

@@ -30,7 +30,7 @@ public partial class App
 	/// <summary>
 	/// AeroCtl Plus's version (shown in the window and the events log; the setup has its own copy in AeroCtlPlus.nsi).
 	/// </summary>
-	public const string Version = "1.7.8";
+	public const string Version = "1.8.1";
 
 	private const int notificationTimeout = 3000;
 	private const string messengerName = "AeroCtl.Messenger";
@@ -245,7 +245,7 @@ public partial class App
 				if (popups)
 					this.showOsd(new OsdMessage("fan", "Fans", AeroController.FanProfileName(fanProfile)));
 				else
-					this.trayIcon.ShowBalloonTip(notificationTimeout, this.title, $"Fan profile switched to \"{fanProfile}\".", ToolTipIcon.Info);
+					this.trayIcon.ShowBalloonTip(notificationTimeout, this.title, $"Fan profile switched to \"{AeroController.FanProfileName(fanProfile)}\".", ToolTipIcon.Info);
 				break;
 			}
 
@@ -449,7 +449,7 @@ public partial class App
 			this.trayIcon.Dispose();
 			this.trayRenderer.Dispose();
 
-			bool resetFans = this.controller.FanProfile == FanProfile.Software;
+			bool resetFans = FanProfiles.IsSoftware(this.controller.FanProfile);
 
 			// Unregister events (probably not necessary but whatever).
 			try
@@ -518,7 +518,7 @@ public partial class App
 				else
 				{
 					// Keep temperatures fresh for the software fan and while gaming.
-					bool busy = this.controller.EffectiveFanProfile == FanProfile.Software || this.controller.GameModeActive;
+					bool busy = FanProfiles.IsSoftware(this.controller.EffectiveFanProfile) || this.controller.GameModeActive;
 					interval = busy ? 1000 : 2000;
 					mode = UpdateMode.Light;
 				}
@@ -642,11 +642,10 @@ public partial class App
 		this.gameModeMenuItem = new ToolStripMenuItem("Auto game mode", null, (_, _) => this.controller.AutoGameMode = !this.controller.AutoGameMode);
 
 		this.fanMenuItem = new ToolStripMenuItem("Fan profile");
-		foreach (FanProfile profile in Enum.GetValues<FanProfile>())
+		foreach (EnumerationExtension.EnumerationMember choice in AeroController.FanProfileChoices)
 		{
-			FanProfile p = profile;
-			string name = typeof(FanProfile).GetField(p.ToString())?.GetCustomAttribute<DescriptionAttribute>()?.Description ?? p.ToString();
-			ToolStripMenuItem item = new(name) { Tag = p };
+			FanProfile p = (FanProfile)choice.Value;
+			ToolStripMenuItem item = new(choice.Description) { Tag = p };
 			item.Click += (_, _) => this.controller.FanProfile = p;
 			this.fanMenuItem.DropDownItems.Add(item);
 		}
@@ -837,7 +836,8 @@ public partial class App
 	#region Preview
 
 	/// <summary>
-	/// --render-ui &lt;file.png&gt; [--theme Light] [--expand] [--window fanconfig]: draws a window into a PNG
+	/// --render-ui &lt;file.png&gt; [--theme Light] [--expand] [--window fanconfig] [--work-height 1040] [--width 1580]:
+	/// draws a window into a PNG
 	/// without touching the hardware, then exits.
 	/// </summary>
 	private void renderUi(string[] args, int index)
@@ -889,7 +889,7 @@ public partial class App
 
 		Window w = arg("--window") switch
 		{
-			"fanconfig" => new FanConfigEditor(new FanConfig(previewController.SoftwareFanConfig)),
+			"fanconfig" => new FanConfigEditor(new FanConfig(previewController.CustomFanConfig1)),
 			_ => new MainWindow(previewController),
 		};
 
@@ -898,10 +898,18 @@ public partial class App
 		w.Top = 0;
 		w.ShowActivated = false;
 		w.ShowInTaskbar = false;
-		if (w is MainWindow)
+		if (w is MainWindow mw)
 		{
 			w.MaxHeight = double.PositiveInfinity;
 			w.SizeToContent = SizeToContent.Height;
+
+			// --work-height 1040: lay the window out for a screen that tall (1040 = 1080p minus the taskbar).
+			mw.WorkAreaHeightOverride = arg("--work-height") is string wh &&
+			                            double.TryParse(wh, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double h)
+				? h
+				: double.PositiveInfinity;
+			if (arg("--width") is string ww && double.TryParse(ww, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double width))
+				w.Width = width;
 		}
 
 		w.Show();

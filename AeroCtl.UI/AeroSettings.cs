@@ -23,12 +23,12 @@ public class AeroSettings
 	public bool StartMinimized { get; set; }
 	public int FanProfileAlt { get; set; }
 	/// <summary>
-	/// Software fan curve while gaming.
+	/// The software fan's Custom curve 1 (before 1.8: its curve while gaming).
 	/// </summary>
 	public FanConfig SoftwareFanConfig { get; set; }
 
 	/// <summary>
-	/// Software fan curve when not gaming.
+	/// The software fan's Custom curve 2 (before 1.8: its curve when not gaming).
 	/// </summary>
 	public FanConfig DesktopFanConfig { get; set; }
 	public uint DisplayFrequencyAc { get; set; }
@@ -296,6 +296,7 @@ public class AeroSettings
 
 		this.Profiles[0].Name = "Default";
 		this.mergeTopSpeeds();
+		this.migrateFanProfiles();
 
 		// Settings added in a later version: every profile starts with their default, rather than whatever the
 		// profile in use happened to have when switching to it.
@@ -310,6 +311,8 @@ public class AeroSettings
 				if (!p.Settings.ContainsKey(d.Key))
 					p.Settings[d.Key] = d.Value?.DeepClone();
 			}
+
+			migrateFanProfiles(p.Settings);
 		}
 
 		this.GpuMemoryClocks ??= new();
@@ -321,6 +324,77 @@ public class AeroSettings
 			this.ActiveProfile = 0;
 		if (this.BaseProfile < 0 || this.BaseProfile >= this.Profiles.Count)
 			this.BaseProfile = 0;
+	}
+
+	/// <summary>
+	/// Before 1.8 the software fan was one fan profile with two curves: SoftwareFanConfig while gaming and
+	/// DesktopFanConfig the rest of the time. Wherever it's picked, it becomes Anti-throttle or Silent if that curve is
+	/// still the preset, otherwise the custom curve that holds it (1 = the old gaming curve, 2 = the old desktop
+	/// curve), so the fans run exactly as before. For the settings in use; profiles are done by the overload below.
+	/// </summary>
+	private void migrateFanProfiles()
+	{
+		bool silent = this.DesktopFanConfig == null || this.DesktopFanConfig.SameAs(FanConfig.CreateQuietPreset());
+		bool antiThrottle = this.SoftwareFanConfig?.SameAs(FanConfig.CreateAntiThrottlePreset()) == true;
+
+		this.FanProfile = FanProfiles.Migrate(this.FanProfile, false, silent, antiThrottle);
+		this.FanProfileAlt = FanProfiles.Migrate(this.FanProfileAlt, false, silent, antiThrottle);
+		this.GameFanProfile = FanProfiles.Migrate(this.GameFanProfile, true, silent, antiThrottle);
+
+		// A gaming curve that was never edited was the plain default; keep it rather than the new default.
+		int curve1 = (int)global::AeroCtl.UI.FanProfile.Curve1;
+		if (this.SoftwareFanConfig == null && (this.FanProfile == curve1 || this.FanProfileAlt == curve1 || this.GameFanProfile == curve1))
+			this.SoftwareFanConfig = new FanConfig();
+	}
+
+	/// <summary>
+	/// <see cref="migrateFanProfiles()"/> for a stored profile.
+	/// </summary>
+	private static void migrateFanProfiles(JsonObject o)
+	{
+		static FanConfig readConfig(JsonObject o, string key)
+		{
+			try
+			{
+				return o[key]?.Deserialize<FanConfig>();
+			}
+			catch (Exception)
+			{
+				return null;
+			}
+		}
+
+		static int? readInt(JsonObject o, string key)
+		{
+			try
+			{
+				return o[key]?.GetValue<int>();
+			}
+			catch (Exception)
+			{
+				return null;
+			}
+		}
+
+		FanConfig desktop = readConfig(o, nameof(DesktopFanConfig));
+		FanConfig gaming = readConfig(o, nameof(SoftwareFanConfig));
+		bool silent = desktop == null || desktop.SameAs(FanConfig.CreateQuietPreset());
+		bool antiThrottle = gaming?.SameAs(FanConfig.CreateAntiThrottlePreset()) == true;
+		bool usesCurve1 = false;
+
+		foreach ((string key, bool gamingSlot) in new[] { (nameof(FanProfile), false), (nameof(FanProfileAlt), false), (nameof(GameFanProfile), true) })
+		{
+			if (readInt(o, key) is not int stored)
+				continue;
+
+			int migrated = FanProfiles.Migrate(stored, gamingSlot, silent, antiThrottle);
+			if (migrated != stored)
+				o[key] = migrated;
+			usesCurve1 |= migrated == (int)global::AeroCtl.UI.FanProfile.Curve1;
+		}
+
+		if (usesCurve1 && gaming == null)
+			o[nameof(SoftwareFanConfig)] = JsonSerializer.SerializeToNode(new FanConfig());
 	}
 
 	/// <summary>

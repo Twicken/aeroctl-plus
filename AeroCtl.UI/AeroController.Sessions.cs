@@ -340,7 +340,8 @@ public partial class AeroController
 		int cpuCap = this.cpuLimiter.AppliedMhz is int cap && cap > 0 ? cap : 0;
 		this.History.Add(new LiveSample(DateTime.UtcNow, cpuTemp, gpuTemp, sample.CpuClockMhz, cpuCap,
 			sample.GpuSkipped ? null : sample.GpuClockMhz, frames?.Fps, gaming ? this.frameRateTarget : 0,
-			sample.CpuPower, gpuTemp <= 0.0 ? 0.0 : sample.GpuSkipped ? null : sample.GpuPower, sample.SystemPower, !sample.OnBattery));
+			sample.CpuPower, gpuTemp <= 0.0 ? 0.0 : sample.GpuSkipped ? null : sample.GpuPower, sample.SystemPower, !sample.OnBattery,
+			this.cpuFrameMs, this.gpuFrameMs));
 
 		if (!gaming || this.gameWatcher.GamePid is not int pid || this.gameWatcher.GameName is not string game)
 			return;

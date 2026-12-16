@@ -237,6 +237,12 @@ public class FanConfig : INotifyPropertyChanged
 	}
 
 	/// <summary>
+	/// Whether the other config has exactly the same curve and settings (as they're stored).
+	/// </summary>
+	public bool SameAs(FanConfig other) =>
+		other != null && System.Text.Json.JsonSerializer.Serialize(this) == System.Text.Json.JsonSerializer.Serialize(other);
+
+	/// <summary>
 	/// Copies all settings from another config.
 	/// </summary>
 	public void CopyFrom(FanConfig other)

@@ -18,6 +18,8 @@ namespace AeroCtl.UI.Monitoring;
 /// <param name="GpuPower">GPU power (W; 0 while it sleeps, null while it isn't read).</param>
 /// <param name="TotalPower">The whole laptop's power (W).</param>
 /// <param name="TotalEstimated">Whether the total is an estimate (plugged in) rather than measured (on battery).</param>
+/// <param name="CpuFrameMs">How long the CPU (the game's busiest thread) works on each frame (ms, null without a game).</param>
+/// <param name="GpuFrameMs">How long the GPU works on each frame (ms, null without a game).</param>
 public readonly record struct LiveSample(
 	DateTime TimeUtc,
 	double CpuTemp,
@@ -30,7 +32,9 @@ public readonly record struct LiveSample(
 	double? CpuPower,
 	double? GpuPower,
 	double? TotalPower,
-	bool TotalEstimated);
+	bool TotalEstimated,
+	double? CpuFrameMs = null,
+	double? GpuFrameMs = null);
 
 /// <summary>
 /// The last few minutes of readings, for the live graph.

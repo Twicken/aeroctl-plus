@@ -733,6 +733,22 @@ public partial class AeroController : INotifyPropertyChanged
 	public FanProfile EffectiveFanProfile =>
 		this.gameWatcher.IsActive && !this.gameFanOverride ? this.gameFanProfile : this.fanProfile;
 
+	/// <summary>
+	/// The fan profile running now, and why, for the Fans section and the Status tab.
+	/// </summary>
+	public string FanNowText
+	{
+		get
+		{
+			string name = FanProfiles.Name(this.EffectiveFanProfile);
+
+			if (!this.gameWatcher.IsActive)
+				return name;
+
+			return this.gameFanOverride ? $"{name} (picked during the game)" : $"{name} (game mode)";
+		}
+	}
+
 	#endregion
 
 	#region FanException
@@ -777,29 +793,45 @@ public partial class AeroController : INotifyPropertyChanged
 
 	#region Fan settings shown under each choice
 
-	// The Fans section shows the settings of each choice (fixed speed, auto adjustment, hardware or software curve)
-	// right under it. The fixed speed, auto adjustment and hardware curve are shared, so they're shown only once; the
-	// software fan has a curve for gaming and one for the rest of the time.
+	// The Fans section shows the settings of each choice (fixed speed, auto adjustment, firmware curve, custom
+	// curves) right under it. They're shared by all three drop-downs, so each is shown only once, under the first one
+	// that picks it. Silent and Anti-throttle are fixed presets, so they get a short description instead.
 	public bool FanNormalFixed => this.fanProfile == FanProfile.Fixed;
 	public bool FanNormalAuto => this.fanProfile == FanProfile.Auto;
 	public bool FanNormalHardware => this.fanProfile == FanProfile.Custom;
-	public bool FanNormalSoftware => this.fanProfile == FanProfile.Software;
+	public bool FanNormalCurve1 => this.fanProfile == FanProfile.Curve1;
+	public bool FanNormalCurve2 => this.fanProfile == FanProfile.Curve2;
 	public bool FanGameFixed => this.gameFanProfile == FanProfile.Fixed && !this.FanNormalFixed;
 	public bool FanGameAuto => this.gameFanProfile == FanProfile.Auto && !this.FanNormalAuto;
 	public bool FanGameHardware => this.gameFanProfile == FanProfile.Custom && !this.FanNormalHardware;
-	public bool FanGameSoftware => this.gameFanProfile == FanProfile.Software;
+	public bool FanGameCurve1 => this.gameFanProfile == FanProfile.Curve1 && !this.FanNormalCurve1;
+	public bool FanGameCurve2 => this.gameFanProfile == FanProfile.Curve2 && !this.FanNormalCurve2;
 	public bool FanAltFixed => this.fanProfileAlt == FanProfile.Fixed && !this.FanNormalFixed && !this.FanGameFixed;
 	public bool FanAltAuto => this.fanProfileAlt == FanProfile.Auto && !this.FanNormalAuto && !this.FanGameAuto;
 	public bool FanAltHardware => this.fanProfileAlt == FanProfile.Custom && !this.FanNormalHardware && !this.FanGameHardware;
-	public bool FanAltSoftware => this.fanProfileAlt == FanProfile.Software && !this.FanNormalSoftware;
+	public bool FanAltCurve1 => this.fanProfileAlt == FanProfile.Curve1 && !this.FanNormalCurve1 && !this.FanGameCurve1;
+	public bool FanAltCurve2 => this.fanProfileAlt == FanProfile.Curve2 && !this.FanNormalCurve2 && !this.FanGameCurve2;
+	public string FanNormalNote => presetNote(this.fanProfile);
+	public string FanGameNote => presetNote(this.gameFanProfile);
+	public string FanAltNote => presetNote(this.fanProfileAlt);
+
+	private static string presetNote(FanProfile profile) => profile switch
+	{
+		FanProfile.Silent => "Fans off until about 55 °C, then a slow, gentle ramp.",
+		FanProfile.AntiThrottle => "Ramps up early and reaches full speed before the CPU or GPU throttles.",
+		_ => null,
+	};
 
 	private void raiseFanViews()
 	{
 		foreach (string name in new[]
 		         {
-			         nameof(this.FanNormalFixed), nameof(this.FanNormalAuto), nameof(this.FanNormalHardware), nameof(this.FanNormalSoftware),
-			         nameof(this.FanGameFixed), nameof(this.FanGameAuto), nameof(this.FanGameHardware), nameof(this.FanGameSoftware),
-			         nameof(this.FanAltFixed), nameof(this.FanAltAuto), nameof(this.FanAltHardware), nameof(this.FanAltSoftware),
+			         nameof(this.FanNormalFixed), nameof(this.FanNormalAuto), nameof(this.FanNormalHardware),
+			         nameof(this.FanNormalCurve1), nameof(this.FanNormalCurve2), nameof(this.FanNormalNote),
+			         nameof(this.FanGameFixed), nameof(this.FanGameAuto), nameof(this.FanGameHardware),
+			         nameof(this.FanGameCurve1), nameof(this.FanGameCurve2), nameof(this.FanGameNote),
+			         nameof(this.FanAltFixed), nameof(this.FanAltAuto), nameof(this.FanAltHardware),
+			         nameof(this.FanAltCurve1), nameof(this.FanAltCurve2), nameof(this.FanAltNote),
 		         })
 			this.OnPropertyChanged(name);
 	}
@@ -854,16 +886,19 @@ public partial class AeroController : INotifyPropertyChanged
 
 	#endregion
 
-	#region SoftwareFanConfig
+	#region Custom fan curves
 
-	private FanConfig softwareFanConfig;
+	private FanConfig customFanConfig1;
 
-	public FanConfig SoftwareFanConfig
+	/// <summary>
+	/// The software fan's "Custom curve 1" (stored as SoftwareFanConfig: before 1.8 it was the gaming curve).
+	/// </summary>
+	public FanConfig CustomFanConfig1
 	{
-		get => this.softwareFanConfig;
+		get => this.customFanConfig1;
 		set
 		{
-			this.softwareFanConfig = value;
+			this.customFanConfig1 = value;
 			this.OnPropertyChanged();
 
 			this.FanProfileInvalid = true;
@@ -876,17 +911,17 @@ public partial class AeroController : INotifyPropertyChanged
 		}
 	}
 
-	private FanConfig desktopFanConfig;
+	private FanConfig customFanConfig2;
 
 	/// <summary>
-	/// Software fan curve when not gaming (<see cref="SoftwareFanConfig"/> is the one for gaming).
+	/// The software fan's "Custom curve 2" (stored as DesktopFanConfig: before 1.8 it was the curve for when not gaming).
 	/// </summary>
-	public FanConfig DesktopFanConfig
+	public FanConfig CustomFanConfig2
 	{
-		get => this.desktopFanConfig;
+		get => this.customFanConfig2;
 		set
 		{
-			this.desktopFanConfig = value;
+			this.customFanConfig2 = value;
 			this.OnPropertyChanged();
 
 			this.FanProfileInvalid = true;
@@ -898,6 +933,17 @@ public partial class AeroController : INotifyPropertyChanged
 			}
 		}
 	}
+
+	/// <summary>
+	/// The curve and settings a software fan profile runs with.
+	/// </summary>
+	private FanConfig softwareFanConfigFor(FanProfile profile) => profile switch
+	{
+		FanProfile.Silent => FanConfig.CreateQuietPreset(),
+		FanProfile.AntiThrottle => FanConfig.CreateAntiThrottlePreset(),
+		FanProfile.Curve2 => this.customFanConfig2,
+		_ => this.customFanConfig1,
+	};
 
 	#endregion
 
@@ -1671,7 +1717,7 @@ public partial class AeroController : INotifyPropertyChanged
 				return null;
 
 			string fans = this.gameFanOverride
-				? $"your choice ({this.fanProfile})"
+				? $"your choice ({describeProfile(this.fanProfile)})"
 				: describeProfile(this.gameFanProfile);
 
 			string thermal;
@@ -1755,22 +1801,18 @@ public partial class AeroController : INotifyPropertyChanged
 	/// </summary>
 	public event EventHandler<string> GameModeChanged;
 
-	private static string describeProfile(FanProfile profile) => profile switch
-	{
-		FanProfile.Software => "Custom (software)",
-		FanProfile.Custom => "Custom (hardware)",
-		_ => profile.ToString(),
-	};
+	private static string describeProfile(FanProfile profile) => FanProfiles.Name(profile);
 
 	/// <summary>
 	/// A fan profile's name as the window shows it.
 	/// </summary>
-	public static string FanProfileName(FanProfile profile) => profile == FanProfile.Fixed ? "Fixed speed" : describeProfile(profile);
+	public static string FanProfileName(FanProfile profile) => FanProfiles.Name(profile);
 
 	private void onGameStateChanged()
 	{
 		this.OnPropertyChanged(nameof(this.GameModeActive));
 		this.OnPropertyChanged(nameof(this.EffectiveFanProfile));
+		this.OnPropertyChanged(nameof(this.FanNowText));
 		this.OnPropertyChanged(nameof(this.GameModeSummary));
 		this.OnPropertyChanged(nameof(this.GameGpuHint));
 		this.OnPropertyChanged(nameof(this.CanSetGameGpuPreference));
@@ -1990,8 +2032,7 @@ public partial class AeroController : INotifyPropertyChanged
 				this.refreshCpuFloorStatus();
 				this.startQuickChecks();
 
-				// Also when both use the software fan: it switches from the desktop curve to the gaming one.
-				if (this.gameFanProfile != this.fanProfile || this.gameFanProfile == FanProfile.Software)
+				if (this.gameFanProfile != this.fanProfile)
 					this.FanProfileInvalid = true;
 
 				// Applied after the fan profile, because the firmware's Quiet/Normal/Gaming fan modes switch the
@@ -2025,7 +2066,7 @@ public partial class AeroController : INotifyPropertyChanged
 				this.balancer.Reset();
 				this.cpuSaver.Reset();
 				this.startQuickChecks();
-				if (this.gameFanProfile != this.fanProfile || this.gameFanProfile == FanProfile.Software)
+				if (this.gameFanProfile != this.fanProfile)
 					this.FanProfileInvalid = true;
 				this.requestThermalTarget();
 				AeroLog.Write($"Game mode now for {this.gameWatcher.GameName} ({this.ProfileName} profile)");
@@ -2041,7 +2082,7 @@ public partial class AeroController : INotifyPropertyChanged
 				GameSession finished = this.finishSession();
 				this.stopQuickChecks();
 				FanProfile wasEffective = this.gameFanOverride ? this.fanProfile : this.gameFanProfile;
-				if (wasEffective != this.fanProfile || this.fanProfile == FanProfile.Software)
+				if (wasEffective != this.fanProfile)
 					this.FanProfileInvalid = true;
 
 				this.gameFanOverride = false;
@@ -2376,6 +2417,7 @@ public partial class AeroController : INotifyPropertyChanged
 			CpuBoost = gaming && this.autoBalance && this.balancer.CpuBoosted,
 		};
 		this.throttleMonitor.WriteLog(sample);
+		this.updateFrameTime(frames, sample, gaming);
 		this.recordSecond(sample, frames, gaming, cpuTemp, gpuSensorTemp);
 
 		this.gpuThermalThrottling = sample.IsGpuThermalThrottling;
@@ -2429,6 +2471,87 @@ public partial class AeroController : INotifyPropertyChanged
 	/// The game's frame rate as a number, or null.
 	/// </summary>
 	public FrameStats? LastFrames { get; private set; }
+
+	#region Frame time: how much of each frame the CPU and the GPU work
+
+	// Like a game's own CPU/GPU frame time bars (Path of Exile 2's F1 overlay), from outside the game: the frame time
+	// from the frame rate, the GPU's part from how busy the NVIDIA driver says it was, and the CPU's part from how busy
+	// the game's busiest thread was (the one that holds the frame up when the CPU is the limit). Averages over the last
+	// second, not single frames.
+	private double? cpuFrameMs, gpuFrameMs;
+
+	/// <summary>
+	/// Whether there's a game with frames to show the frame time bars for.
+	/// </summary>
+	public bool FrameTimeShown { get; private set; }
+
+	/// <summary>
+	/// How much of each frame the CPU (the game's busiest thread) works, 0 to 1.
+	/// </summary>
+	public double CpuFrameShare { get; private set; }
+
+	/// <summary>
+	/// How much of each frame the GPU works, 0 to 1.
+	/// </summary>
+	public double GpuFrameShare { get; private set; }
+
+	public string CpuFrameMsText { get; private set; }
+
+	public string GpuFrameMsText { get; private set; }
+
+	/// <summary>
+	/// The frame time and what holds the frame rate back.
+	/// </summary>
+	public string FrameTimeVerdict { get; private set; }
+
+	private void updateFrameTime(FrameStats? frames, ThrottleSample sample, bool gaming)
+	{
+		this.cpuFrameMs = null;
+		this.gpuFrameMs = null;
+		double? frameMs = gaming && frames?.Fps is double fps && fps >= 1.0 ? 1000.0 / fps : null;
+		double? thread = gaming ? this.gameThreads.BusiestLastSecond : null;
+
+		if (frameMs is double ms)
+		{
+			if (sample.GpuUtilization is double gpu)
+				this.gpuFrameMs = ms * Math.Clamp(gpu, 0.0, 100.0) / 100.0;
+			if (thread is double t && this.gameThreadsTrusted)
+				this.cpuFrameMs = ms * Math.Clamp(t, 0.0, 100.0) / 100.0;
+
+			this.FrameTimeShown = true;
+			this.GpuFrameShare = this.gpuFrameMs is double g ? g / ms : 0.0;
+			this.CpuFrameShare = this.cpuFrameMs is double c ? c / ms : 0.0;
+			this.GpuFrameMsText = this.gpuFrameMs is double gt ? $"{gt:F1} ms" : "unknown";
+			this.CpuFrameMsText = this.cpuFrameMs is double ct ? $"{ct:F1} ms"
+				: thread != null ? "can't tell (its busiest thread spins while it waits)"
+				: "unknown";
+
+			string verdict =
+				this.GpuFrameShare >= 0.92 ? "GPU-bound: the GPU works the whole frame"
+				: this.CpuFrameShare >= 0.88 ? "CPU-bound: the game's busiest thread works the whole frame"
+				: this.gpuFrameMs == null ? "GPU use unknown"
+				: "neither is maxed out: a frame cap or V-Sync, or the game waits on something else";
+			this.FrameTimeVerdict = $"{ms:F1} ms a frame · {verdict}";
+		}
+		else
+		{
+			this.FrameTimeShown = false;
+			this.CpuFrameShare = 0.0;
+			this.GpuFrameShare = 0.0;
+			this.CpuFrameMsText = null;
+			this.GpuFrameMsText = null;
+			this.FrameTimeVerdict = null;
+		}
+
+		foreach (string name in new[]
+		         {
+			         nameof(this.FrameTimeShown), nameof(this.CpuFrameShare), nameof(this.GpuFrameShare),
+			         nameof(this.CpuFrameMsText), nameof(this.GpuFrameMsText), nameof(this.FrameTimeVerdict),
+		         })
+			this.OnPropertyChanged(name);
+	}
+
+	#endregion
 
 	/// <summary>
 	/// Counts the game's frames while game mode is on (Windows' own graphics events, see <see cref="FrameRateMonitor"/>).
@@ -3436,13 +3559,16 @@ public partial class AeroController : INotifyPropertyChanged
 	/// </summary>
 	public static IReadOnlyList<EnumerationExtension.EnumerationMember> FanProfileChoices { get; } =
 	[
-		new(FanProfile.Software, "Custom (software) – recommended"),
-		new(FanProfile.Quiet, "Quiet"),
-		new(FanProfile.Normal, "Normal"),
-		new(FanProfile.Gaming, "Gaming"),
-		new(FanProfile.Fixed, "Fixed speed"),
-		new(FanProfile.Auto, "Auto"),
-		new(FanProfile.Custom, "Custom (hardware)"),
+		new(FanProfile.Silent, FanProfiles.Name(FanProfile.Silent)),
+		new(FanProfile.AntiThrottle, FanProfiles.Name(FanProfile.AntiThrottle)),
+		new(FanProfile.Curve1, FanProfiles.Name(FanProfile.Curve1)),
+		new(FanProfile.Curve2, FanProfiles.Name(FanProfile.Curve2)),
+		new(FanProfile.Quiet, FanProfiles.Name(FanProfile.Quiet)),
+		new(FanProfile.Normal, FanProfiles.Name(FanProfile.Normal)),
+		new(FanProfile.Gaming, FanProfiles.Name(FanProfile.Gaming)),
+		new(FanProfile.Fixed, FanProfiles.Name(FanProfile.Fixed)),
+		new(FanProfile.Auto, FanProfiles.Name(FanProfile.Auto)),
+		new(FanProfile.Custom, FanProfiles.Name(FanProfile.Custom)),
 	];
 
 	public static IReadOnlyList<LimitChoice> CpuTempTargetChoices { get; } =
@@ -4237,19 +4363,27 @@ public partial class AeroController : INotifyPropertyChanged
 		{
 			AeroSettings s = AeroSettings.Default;
 			this.StartMinimized = s.StartMinimized;
-			this.FanProfile = (FanProfile)s.FanProfile;
-			this.FanProfileAlt = (FanProfile)s.FanProfileAlt;
+			// The settings are already moved over to the 1.8 fan profiles when they're loaded; this only guards
+			// against anything that slipped through.
+			bool desktopSilent = s.DesktopFanConfig == null || s.DesktopFanConfig.SameAs(FanConfig.CreateQuietPreset());
+			bool gamingAntiThrottle = s.SoftwareFanConfig?.SameAs(FanConfig.CreateAntiThrottlePreset()) == true;
+			FanProfile loadFan(int stored, bool gamingSlot) =>
+				(FanProfile)FanProfiles.Migrate(stored, gamingSlot, desktopSilent, gamingAntiThrottle);
+
+			this.FanProfile = loadFan(s.FanProfile, false);
+			this.FanProfileAlt = loadFan(s.FanProfileAlt, false);
 			this.FixedFanSpeed = s.FixedFanSpeed;
 			this.AutoFanAdjust = s.AutoFanAdjust;
 			this.DisplayFrequencyAc = s.DisplayFrequencyAc;
 			this.DisplayFrequencyDc = s.DisplayFrequencyDc;
 			this.ChargeStopEnabled = s.ChargeStop >= 0;
 			this.ChargeStop = s.ChargeStop >= 0 ? s.ChargeStop : 97;
-			this.SoftwareFanConfig = s.SoftwareFanConfig ?? new FanConfig();
-			this.DesktopFanConfig = s.DesktopFanConfig ?? FanConfig.CreateQuietPreset();
+			// Unused custom curves start as copies of the presets.
+			this.CustomFanConfig1 = s.SoftwareFanConfig ?? FanConfig.CreateAntiThrottlePreset();
+			this.CustomFanConfig2 = s.DesktopFanConfig ?? FanConfig.CreateQuietPreset();
 			this.AutoStaticControl = s.AutoStaticControl;
 			this.AutoGameMode = s.AutoGameMode;
-			this.GameFanProfile = Enum.IsDefined(typeof(FanProfile), s.GameFanProfile) ? (FanProfile)s.GameFanProfile : FanProfile.Gaming;
+			this.GameFanProfile = Enum.IsDefined(typeof(FanProfile), s.GameFanProfile) ? loadFan(s.GameFanProfile, true) : FanProfile.Gaming;
 			this.GameThermalTarget = s.GameThermalTarget;
 			this.GameDetectByGpu = s.GameDetectByGpu;
 			this.GameList.Clear();
@@ -4321,16 +4455,15 @@ public partial class AeroController : INotifyPropertyChanged
 			await swCtl.StopAsync();
 		}
 
-		if (newProfile == FanProfile.Software)
+		if (FanProfiles.IsSoftware(newProfile))
 		{
 			// Make sure the temperatures are fresh before the software fan starts.
 			await this.readTemperaturesAsync();
-			bool gamingCurve = this.gameWatcher.IsActive;
-			this.swFanController = new SoftwareFanController(gamingCurve ? this.SoftwareFanConfig : this.DesktopFanConfig, new FanProviderImpl(this))
+			this.swFanController = new SoftwareFanController(this.softwareFanConfigFor(newProfile), new FanProviderImpl(this))
 			{
 				Log = AeroLog.Write,
 			};
-			AeroLog.Write($"Fan profile Software applied ({(gamingCurve ? "gaming" : "desktop")} curve)");
+			AeroLog.Write($"Fan profile {FanProfiles.Name(newProfile)} applied (software fan)");
 
 			// Some firmware fan modes also switch the thermal target; keep the user's (or game mode's) choice.
 			this.requestThermalTarget();
@@ -4641,7 +4774,7 @@ public partial class AeroController : INotifyPropertyChanged
 			try
 			{
 				// The software fan is reset to 'Normal' by the app on exit, so only hardware profiles need restoring here.
-				if (effective != this.fanProfile && this.fanProfile != FanProfile.Software)
+				if (effective != this.fanProfile && !FanProfiles.IsSoftware(this.fanProfile))
 					await this.setHardwareFanProfileAsync(this.fanProfile);
 			}
 			catch (Exception ex)

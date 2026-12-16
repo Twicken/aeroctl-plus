@@ -11,7 +11,7 @@ using AeroCtl.UI.Themes;
 namespace AeroCtl.UI;
 
 /// <summary>
-/// The last few minutes of temperatures, speeds and frame rate, as four small line charts sharing one time axis
+/// The last few minutes of temperatures, speeds, power, frame rate and frame time, as small line charts sharing one time axis
 /// (one unit per chart). The values at the left are the latest ones, or those under the mouse.
 /// </summary>
 public sealed class LiveGraph : FrameworkElement
@@ -38,7 +38,7 @@ public sealed class LiveGraph : FrameworkElement
 	/// <summary>
 	/// The charts there are, in the order they're shown.
 	/// </summary>
-	public static readonly string[] AllRows = ["temp", "cpu", "gpu", "power", "fps"];
+	public static readonly string[] AllRows = ["temp", "cpu", "gpu", "power", "fps", "ms"];
 
 	private string[] rows = ["temp", "power", "fps"];
 
@@ -56,7 +56,7 @@ public sealed class LiveGraph : FrameworkElement
 		}
 	}
 
-	private static double heightOf(string row) => row == "power" ? 58.0 : rowHeight;
+	private static double heightOf(string row) => row is "power" or "ms" ? 58.0 : rowHeight;
 
 	private double totalHeight() =>
 		topPad + this.rows.Sum(heightOf) + Math.Max(0, this.rows.Length - 1) * rowGap + axisHeight;
@@ -327,6 +327,37 @@ public sealed class LiveGraph : FrameworkElement
 						valueLine(top + 13.0, fpsBrush, $"{fr:F0} fps", fg);
 						if (shown.Value.TargetFps > 0)
 							valueLine(top + 28.0, null, $"target {shown.Value.TargetFps} (dashed)", dim);
+					}
+					else
+					{
+						valueLine(top + 13.0, null, "no game running", dim);
+					}
+
+					break;
+				}
+
+				case "ms":
+				{
+					// Frame time (ms): the whole frame (grey), and how long the CPU (the game's busiest thread) and the
+					// GPU work on it. The one that takes the whole frame is what holds the frame rate back.
+					dc.DrawText(text("Frame time", dim, 11.0), new Point(0, top - 2.0));
+					double longest = 0.0;
+					foreach (LiveSample s in samples)
+					{
+						if (s.TimeUtc >= start && s.Fps is double f && f >= 1.0)
+							longest = Math.Max(longest, 1000.0 / f);
+					}
+
+					(double msTop, List<(double, string)> msLines) = scale(Math.Min(longest, 100.0), 10.0, "ms");
+					grid(top, h, 0, msTop, msLines);
+					line(top, h, 0, msTop, s => s.Fps is double f && f >= 1.0 ? 1000.0 / f : null, dim, 2.0);
+					line(top, h, 0, msTop, s => s.GpuFrameMs, gpuBrush, 2.0);
+					line(top, h, 0, msTop, s => s.CpuFrameMs, cpuBrush, 2.0);
+					if (shown?.Fps is double sf && sf >= 1.0)
+					{
+						valueLine(top + 13.0, cpuBrush, shown.Value.CpuFrameMs is double cm ? $"CPU {cm:F1} ms" : "CPU –", fg);
+						valueLine(top + 28.0, gpuBrush, shown.Value.GpuFrameMs is double gm ? $"GPU {gm:F1} ms" : "GPU –", fg);
+						valueLine(top + 43.0, dim, $"Frame {1000.0 / sf:F1} ms", fg);
 					}
 					else
 					{

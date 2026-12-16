@@ -31,7 +31,41 @@ public partial class MainWindow : Window
 		this.restoreGraphRows();
 		this.updateThemeButton();
 		ThemeManager.ThemeChanged += this.onThemeChanged;
+
+		// The tabs and profile name can take more or less room (e.g. tabs wrapping): the rows of boxes adjust.
+		if (this.MainScroll.Content is FrameworkElement page)
+			page.SizeChanged += (_, e) =>
+			{
+				if (e.HeightChanged)
+					this.updateAreaHeights();
+			};
+		this.TopArea.NaturalHeightChanged += (_, _) => this.updateAreaHeights();
+		this.BottomArea.NaturalHeightChanged += (_, _) => this.updateAreaHeights();
+		// Three columns to start with (the usual width), so the first layout is about the right height.
+		this.applyColumns(3);
+		this.Loaded += (_, _) =>
+		{
+			this.fitToScreen();
+			this.updateAreaHeights();
+
+			// Centred again once the rows of boxes have their heights.
+			this.Dispatcher.BeginInvoke(() =>
+			{
+				if (this.WorkAreaHeightOverride != null || this.WindowState != WindowState.Normal)
+					return;
+				Rect area = this.workArea();
+				if (area.Height > 0 && this.ActualHeight < area.Height)
+					this.Top = area.Top + (area.Height - this.ActualHeight) / 2.0;
+			}, System.Windows.Threading.DispatcherPriority.ContextIdle);
+		};
+		this.LocationChanged += (_, _) => this.onMaybeMovedScreen();
+		this.DpiChanged += (_, _) => this.onMaybeMovedScreen();
 	}
+
+	/// <summary>
+	/// Used instead of the screen's work area height (DIPs) when drawing the window into a picture.
+	/// </summary>
+	public double? WorkAreaHeightOverride { get; set; }
 
 	protected override void OnStateChanged(EventArgs e)
 	{
@@ -39,7 +73,145 @@ public partial class MainWindow : Window
 
 		// Minimizing (or closing) only closes the window; AeroCtl keeps running in the tray.
 		if (this.WindowState == WindowState.Minimized)
+		{
 			this.Close();
+			return;
+		}
+
+		// Sized to the content, a maximized window measures its content as if it had all the height it wants, so
+		// the page wouldn't scroll.
+		if (this.WindowState == WindowState.Maximized)
+			this.SizeToContent = SizeToContent.Manual;
+		this.updateAreaHeights();
+	}
+
+	protected override void OnSourceInitialized(EventArgs e)
+	{
+		base.OnSourceInitialized(e);
+		this.fitToScreen();
+	}
+
+	/// <summary>
+	/// The work area (screen minus taskbar) of the screen the window is on, in WPF units.
+	/// </summary>
+	private Rect workArea()
+	{
+		IntPtr hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+		System.Drawing.Rectangle r = hwnd != IntPtr.Zero ? Screen.FromHandle(hwnd).WorkingArea : Screen.PrimaryScreen.WorkingArea;
+		DpiScale dpi = System.Windows.Media.VisualTreeHelper.GetDpi(this);
+		return new Rect(r.Left / dpi.DpiScaleX, r.Top / dpi.DpiScaleY, r.Width / dpi.DpiScaleX, r.Height / dpi.DpiScaleY);
+	}
+
+	private Rect lastWorkArea;
+
+	/// <summary>
+	/// Keeps the window within the screen it's on (each screen has its own size and scaling).
+	/// </summary>
+	private void fitToScreen()
+	{
+		if (this.WorkAreaHeightOverride != null)
+			return;
+
+		Rect area = this.workArea();
+		if (area.Width <= 0 || area.Height <= 0)
+			return;
+
+		// The window's invisible resize borders may go past the screen's edges (a maximized window's always do, so
+		// without them it wouldn't fill the screen).
+		Thickness border = SystemParameters.WindowResizeBorderThickness;
+		this.lastWorkArea = area;
+		this.MaxWidth = area.Width + border.Left + border.Right;
+		this.MaxHeight = area.Height + border.Top + border.Bottom;
+
+		if (this.WindowState == WindowState.Normal && this.IsLoaded)
+		{
+			if (this.Top + this.ActualHeight - border.Bottom > area.Bottom)
+				this.Top = Math.Max(area.Top, area.Bottom - this.ActualHeight + border.Bottom);
+			if (this.Left + this.ActualWidth - border.Right > area.Right)
+				this.Left = Math.Max(area.Left - border.Left, area.Right - this.ActualWidth + border.Right);
+		}
+	}
+
+	private void onMaybeMovedScreen()
+	{
+		if (this.WorkAreaHeightOverride != null || !this.IsLoaded)
+			return;
+
+		Rect area = this.workArea();
+		if (area == this.lastWorkArea)
+			return;
+
+		// Moved to another screen: its size, and section heights to match.
+		this.Dispatcher.BeginInvoke(() =>
+		{
+			this.fitToScreen();
+			this.updateAreaHeights();
+		}, System.Windows.Threading.DispatcherPriority.Background);
+	}
+
+	/// <summary>
+	/// With three columns, the sections in each row of boxes are the same height, and both rows together fit the
+	/// screen: what doesn't fit scrolls inside its section. With fewer columns the page scrolls, and a section is at
+	/// most about half the screen high.
+	/// </summary>
+	private void updateAreaHeights()
+	{
+		if (!this.IsLoaded || this.Content is not FrameworkElement root || this.MainScroll.Content is not FrameworkElement page)
+			return;
+
+		double work = this.WorkAreaHeightOverride ?? this.workArea().Height;
+		if (work <= 0)
+			return;
+
+		// Everything that isn't one of the two rows of boxes: title bar, status bar, tabs, profile name, margins.
+		double frame = this.WorkAreaHeightOverride != null ? 39.0 : Math.Max(0.0, this.ActualHeight - root.ActualHeight);
+		if (this.WindowState == WindowState.Maximized)
+			frame = SystemParameters.WindowCaptionHeight + 2.0;
+		double others = page.ActualHeight - this.TopArea.ActualHeight - this.BottomArea.ActualHeight;
+		double available = work - frame - this.Footer.ActualHeight - others - 2.0;
+
+		bool even = this.columns == 3;
+		this.TopArea.EvenColumns = even;
+		this.BottomArea.EvenColumns = even;
+		if (!even)
+		{
+			double cap = Math.Max(300.0, available * 0.6);
+			this.TopArea.MaxSectionHeight = cap;
+			this.BottomArea.MaxSectionHeight = cap;
+			return;
+		}
+
+		this.TopArea.MaxSectionHeight = double.PositiveInfinity;
+		this.BottomArea.MaxSectionHeight = double.PositiveInfinity;
+
+		// Each row wants its natural height; its "firm" height is that with the lists (game summary, graph) cut to a
+		// few lines, which they can scroll.
+		double topNeeds = this.TopArea.NaturalHeight, bottomNeeds = this.BottomArea.NaturalHeight;
+		double topFirm = Math.Min(topNeeds, this.TopArea.FirmHeight), bottomFirm = Math.Min(bottomNeeds, this.BottomArea.FirmHeight);
+		double top = topNeeds, bottom = bottomNeeds;
+		if (topNeeds + bottomNeeds > available)
+		{
+			if (topFirm + bottomFirm <= available)
+			{
+				// Both rows' settings fit: what's left goes to the lists, in proportion to what they'd like.
+				double spare = available - topFirm - bottomFirm;
+				double topWants = topNeeds - topFirm, bottomWants = bottomNeeds - bottomFirm;
+				top = topFirm + (topWants + bottomWants > 0 ? spare * topWants / (topWants + bottomWants) : spare / 2.0);
+				bottom = available - top;
+			}
+			else
+			{
+				// Not even that: shared in proportion, so both rows scroll a bit.
+				top = available * topFirm / (topFirm + bottomFirm);
+				bottom = available - top;
+			}
+
+			top = Math.Clamp(top, Math.Min(topNeeds, 300.0), topNeeds);
+			bottom = Math.Clamp(bottom, Math.Min(bottomNeeds, 200.0), bottomNeeds);
+		}
+
+		this.TopArea.MaxAreaHeight = Math.Floor(top);
+		this.BottomArea.MaxAreaHeight = Math.Floor(bottom);
 	}
 
 	protected override void OnClosed(EventArgs e)
@@ -76,9 +248,12 @@ public partial class MainWindow : Window
 	private void onContentSizeChanged(object sender, SizeChangedEventArgs e)
 	{
 		int n = e.NewSize.Width >= 1500 ? 3 : e.NewSize.Width >= 820 ? 2 : 1;
-		if (n == this.columns)
-			return;
+		if (n != this.columns)
+			this.applyColumns(n);
+	}
 
+	private void applyColumns(int n)
+	{
 		this.columns = n;
 		FrameworkElement[][] page = n switch
 		{
@@ -93,25 +268,12 @@ public partial class MainWindow : Window
 			_ => [[this.SecStatus, this.SecGraph, this.SecSystem], [], []],
 		};
 
-		place([this.Col0, this.Col1, this.Col2], [this.Col0Def, this.Col1Def, this.Col2Def], page, n);
-		place([this.BCol0, this.BCol1, this.BCol2], [this.BCol0Def, this.BCol1Def, this.BCol2Def], bottom, n);
+		this.TopArea.SetLayout(page, n);
+		this.BottomArea.SetLayout(bottom, n);
 
 		// With three columns, "Performance limits" needs room for its table of drop-downs.
-		this.Col0Def.MinWidth = n == 3 ? 680 : 0;
-	}
-
-	private static void place(System.Windows.Controls.StackPanel[] panels, System.Windows.Controls.ColumnDefinition[] defs,
-		FrameworkElement[][] layout, int count)
-	{
-		foreach (System.Windows.Controls.StackPanel panel in panels)
-			panel.Children.Clear();
-
-		for (int i = 0; i < panels.Length; i++)
-		{
-			foreach (FrameworkElement section in layout[i])
-				panels[i].Children.Add(section);
-			defs[i].Width = i < count ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
-		}
+		this.TopArea.FirstColumnMinWidth = n == 3 ? 680 : 0;
+		this.Dispatcher.BeginInvoke(this.updateAreaHeights, System.Windows.Threading.DispatcherPriority.Background);
 	}
 
 	/// <summary>
@@ -466,41 +628,37 @@ public partial class MainWindow : Window
 			apply(cfg);
 	}
 
-	// Desktop (not gaming) software curve, with the quiet preset.
-	private void onEditSwCurveClicked(object sender, RoutedEventArgs e) =>
-		this.editCurve(this.Controller.DesktopFanConfig, c => this.Controller.DesktopFanConfig = c,
-			editor => editor.AddPreset("Quiet (fans off)",
-				"Fans off until the CPU or GPU passes about 55 °C, then a slow, gentle ramp.",
-				"When you're not gaming, the fans will use AeroCtl's quiet curve: they stay off until the CPU or GPU passes " +
-				"about 55 °C, then start slowly and only speed up gently. Once on, they keep running until things have " +
-				"cooled down a bit, so they don't keep switching on and off. The full-speed guards still protect the CPU " +
-				"and GPU.\n\nThis replaces your current desktop curve and its settings, and switches the normal fan profile to " +
-				"'Custom (software)'. Continue?",
-				() =>
-				{
-					this.Controller.DesktopFanConfig = FanConfig.CreateQuietPreset();
-					this.Controller.FanProfile = FanProfile.Software;
-				}));
+	// The custom curves can start from a copy of either preset.
+	private void addPresetsTo(FanCurveEditor editor, string curveName, Action<FanConfig> apply)
+	{
+		editor.AddPreset("Start from Silent",
+			"Copies the Silent preset: fans off until the CPU or GPU passes about 55 °C, then a slow, gentle ramp.",
+			$"{curveName} will become a copy of the Silent preset: the fans stay off until the CPU or GPU passes about " +
+			"55 °C, then start slowly and only speed up gently. Once on, they keep running until things have cooled down " +
+			"a bit, so they don't keep switching on and off. The full-speed guards still protect the CPU and GPU.\n\n" +
+			$"This replaces {curveName}'s curve and settings (the Silent preset itself stays as it is). Continue?",
+			() => apply(FanConfig.CreateQuietPreset()));
+		editor.AddPreset("Start from Anti-throttle",
+			"Copies the Anti-throttle preset: ramps up early, reacts to how fast the temperature is rising, and goes to full speed before the CPU or GPU hits its limit.",
+			$"{curveName} will become a copy of the Anti-throttle preset: the fans ramp up early, react to how fast the " +
+			"temperature is rising, and go to full speed before the CPU or GPU reaches its limit.\n\n" +
+			$"This replaces {curveName}'s curve and settings (the Anti-throttle preset itself stays as it is). Continue?",
+			() => apply(FanConfig.CreateAntiThrottlePreset()));
+	}
 
-	private void onEditSwConfigClicked(object sender, RoutedEventArgs e) =>
-		this.editConfig(this.Controller.DesktopFanConfig, c => this.Controller.DesktopFanConfig = c);
+	private void onEditCurve1Clicked(object sender, RoutedEventArgs e) =>
+		this.editCurve(this.Controller.CustomFanConfig1, c => this.Controller.CustomFanConfig1 = c,
+			editor => this.addPresetsTo(editor, "Custom curve 1", c => this.Controller.CustomFanConfig1 = c));
 
-	// Gaming software curve, with the anti-throttle preset.
-	private void onEditGameCurveClicked(object sender, RoutedEventArgs e) =>
-		this.editCurve(this.Controller.SoftwareFanConfig, c => this.Controller.SoftwareFanConfig = c,
-			editor => editor.AddPreset("Anti-throttle",
-				"A curve tuned against throttling: ramps up early, reacts to how fast the temperature is rising, and goes to full speed before the CPU or GPU hits its limit.",
-				"Games will use the software fan with the anti-throttle curve: the fans ramp up early, react to how fast " +
-				"the temperature is rising, and go to full speed before the CPU or GPU reaches its limit.\n\n" +
-				"This replaces your current gaming curve and its settings. Continue?",
-				() =>
-				{
-					this.Controller.SoftwareFanConfig = FanConfig.CreateAntiThrottlePreset();
-					this.Controller.GameFanProfile = FanProfile.Software;
-				}));
+	private void onEditCurve1ConfigClicked(object sender, RoutedEventArgs e) =>
+		this.editConfig(this.Controller.CustomFanConfig1, c => this.Controller.CustomFanConfig1 = c);
 
-	private void onEditGameConfigClicked(object sender, RoutedEventArgs e) =>
-		this.editConfig(this.Controller.SoftwareFanConfig, c => this.Controller.SoftwareFanConfig = c);
+	private void onEditCurve2Clicked(object sender, RoutedEventArgs e) =>
+		this.editCurve(this.Controller.CustomFanConfig2, c => this.Controller.CustomFanConfig2 = c,
+			editor => this.addPresetsTo(editor, "Custom curve 2", c => this.Controller.CustomFanConfig2 = c));
+
+	private void onEditCurve2ConfigClicked(object sender, RoutedEventArgs e) =>
+		this.editConfig(this.Controller.CustomFanConfig2, c => this.Controller.CustomFanConfig2 = c);
 
 	private void onOpenLogFolderClicked(object sender, RoutedEventArgs e)
 	{

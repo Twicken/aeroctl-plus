@@ -69,7 +69,7 @@ AeroCtl Plus keeps the original's settings folder (`%LOCALAPPDATA%\AeroCtl`) and
 |---|---|---|---|
 | Fan modes, Fn keys, battery charge limit, display settings | ✓ | ✓ | ✓ |
 | Lightweight, no Intel XTU, no background services | ✗ | ✓ | ✓ |
-| Fan curves | firmware curve | software fan controller | ✓ separate gaming and desktop curves, quiet fan-stop preset, fewer firmware calls |
+| Fan curves | firmware curve | software fan controller | ✓ Silent and Anti-throttle presets plus two custom curves, fewer firmware calls |
 | Keyboard lighting | ✓ | in code only | ✓ built-in and custom effects |
 | Profiles with their own copy of every setting | ✗ | ✗ | ✓ a tab each, switched automatically per game or app |
 | Switches settings automatically when a game starts | ✗ | ✗ | ✓ auto game mode |
@@ -108,11 +108,12 @@ AeroCtl Plus keeps the original's settings folder (`%LOCALAPPDATA%\AeroCtl`) and
 * **Steady GPU clock** (optional, per profile): at NVIDIA's heat limit the driver keeps cutting the GPU's clock hard and letting it jump back, and the frame rate swings with it. AeroCtl caps the clock at about what it averages, then raises it a step at a time while the GPU stays under the limit, settling on the highest clock the cooling can hold steadily. Moments when auto balance has the CPU at full speed (a town, a loading screen) get a clock of their own once NVIDIA's heat limit shows, and the usual clock comes back a step a second afterwards. The clock it held most of the time is remembered per game.
 * **Its own power plan** – like Gigabyte Control Center, AeroCtl uses its own Windows power plan while it runs ("AeroCtl Plus", a copy of Windows' High performance plan, created the first time), so it works the same with or without Control Center installed. On Windows' Balanced plan, Windows' power mode (Best performance etc.) overrides the processor state AeroCtl uses for CPU limits below 2.2 GHz. The plan that was active before comes back when AeroCtl closes, and uninstalling removes the plan. It can be turned off.
 * **CPU power saving outside games** – a High performance plan (AeroCtl's or Gigabyte's) keeps the CPU at full speed even when it's idle (about 20 W on the XC). AeroCtl lets it slow down when it isn't busy and puts the full-speed settings back while a game runs (only Windows power plan settings are changed, and they're restored on exit).
-* **Smarter software fan** – separate curves for gaming and for the rest of the time (with a quiet preset that keeps the fans off until about 55 °C), smoothing, look-ahead, full speed just before throttling, and a keepalive so the firmware can't quietly take the fans back. Fan speed changes are only sent to the firmware when they matter, to avoid stutters in games.
-* **Simpler fan settings** – one drop-down each for normally, while gaming and the Fn fan key; each choice shows its own settings (speed, adjustment or curve) right under it.
+* **Smarter software fan** – two presets, **Silent** (fans off until about 55 °C, then a slow, gentle ramp) and **Anti-throttle** (ramps up early, full speed before the CPU or GPU throttles), plus **Custom curve 1** and **2** of your own, which can start from either preset. All of them have smoothing, look-ahead, full speed just before throttling, and a keepalive so the firmware can't quietly take the fans back. Fan speed changes are only sent to the firmware when they matter, to avoid stutters in games.
+* **Simpler fan settings** – one drop-down each for normally, while gaming and the Fn fan key, each offering every profile; each choice shows its own settings (speed, adjustment or curve) right under it, and a "Running now" line shows which profile is in use (and why) with the fan speeds.
 
 ### Monitoring
 
+* **CPU and GPU frame time** – bars like a game's own frame time overlay (e.g. Path of Exile 2's F1): how many milliseconds of each frame the CPU (the game's busiest thread) and the GPU work, and which one holds the frame rate back (or neither, with a frame cap or V-Sync). Also a chart in *Last 5 minutes*. Worked out from outside the game (the frame rate, the NVIDIA driver's busy time and the game's threads), as one-second averages.
 * **Frame rate counter** – the game's frame rate, 1% low and slowest frame while game mode is on, from Windows' own graphics events (the same source PresentMon and NVIDIA FrameView use). Nothing is injected into the game, so it works with the game on another monitor and with anti-cheat. DirectX 9–12, and Vulkan/OpenGL games the NVIDIA driver presents through DXGI.
 * **Throttle monitor** – temperature, use and clock for the CPU, the NVIDIA GPU and the Intel graphics, and whether (and why) each one is being throttled. The NVIDIA GPU is only queried while it's awake and busy, so it can still go to sleep, and the connection to the driver is re-made automatically after a display driver reset.
 * **Power readout** – CPU package watts (Intel's own measurement), GPU watts, and the whole laptop's draw (exact on battery, estimated when plugged in) with the peak over the last 5 minutes.
@@ -121,7 +122,8 @@ AeroCtl Plus keeps the original's settings folder (`%LOCALAPPDATA%\AeroCtl`) and
 
 ### Interface
 
-* Dark mode (default) and light mode, profile tabs with the selected profile's settings on the page under its tab, a two-column layout, section icons, new app icon, single instance, tray menu.
+* Dark mode (default) and light mode, profile tabs with the selected profile's settings on the page under its tab, section icons, new app icon, single instance, tray menu.
+* **Fits the screen** – three columns of boxes that line up in two even rows, sized to the screen the window is on (a 1080p screen shows everything at once); a box with more than fits scrolls inside. Narrower windows get two or one column and the page scrolls.
 * The tray icon now reliably appears when AeroCtl Plus starts with Windows (it could go missing before, when it started before the taskbar was ready).
 * Gigabyte's factory settings are marked with a "G" badge.
 * The thermal target choice is remembered and put back after fan profile changes, sleep and startup.
@@ -130,7 +132,7 @@ AeroCtl Plus keeps the original's settings folder (`%LOCALAPPDATA%\AeroCtl`) and
 
 ## Settings that work well on the Aero 15 XC
 
-* Fans: normally *Custom (software)* with the quiet preset; while gaming *Custom (software)* with the anti-throttle preset.
+* Fans: normally *Silent*; while gaming *Anti-throttle*.
 * Default profile (most games, including Rocket League and Path of Exile 2): auto game mode and auto balance on, more cooling for **GPU first**, max temperature while gaming CPU 80 °C and GPU 83 °C, aggressive thermal target as a last resort on.
 * GPU-heavy games that run into NVIDIA's heat limit (e.g. Path of Exile 2): a profile with auto balance on **GPU first**, the steady GPU clock on, and the CPU saver on.
 * CPU-heavy games with uncapped frame rates (e.g. CS2): a profile for the game with the slider on **CPU first**.

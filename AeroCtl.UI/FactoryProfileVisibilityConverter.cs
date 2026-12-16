@@ -16,7 +16,7 @@ public class FactoryProfileVisibilityConverter : IValueConverter
 		if (value is EnumerationExtension.EnumerationMember member)
 			value = member.Value;
 
-		return value is FanProfile p && p != FanProfile.Software ? Visibility.Visible : Visibility.Collapsed;
+		return value is FanProfile p && !FanProfiles.IsSoftware(p) ? Visibility.Visible : Visibility.Collapsed;
 	}
 
 	public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) => Binding.DoNothing;
