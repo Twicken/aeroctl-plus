@@ -45,6 +45,12 @@ public enum GpuLimit
 
 	/// <summary>Hardware slowdown signal (overheating or power brake).</summary>
 	HardwareSlowdown,
+
+	/// <summary>
+	/// The laptop has cut the GPU's power for a busy CPU (they share it). The driver reports this as a "thermal
+	/// slowdown" together with its power cap, even with the GPU cool, so it isn't a heat problem.
+	/// </summary>
+	SharedWithCpu,
 }
 
 /// <summary>
@@ -359,6 +365,14 @@ public sealed class ThrottleMonitor : IDisposable
 				bool haveReasons = NvmlNative.DeviceGetClockReasons(this.gpuHandle, out reasons) == NvmlNative.Success;
 				gpu = classifyGpu(haveReasons, reasons, gpuUtil);
 
+				// A busy CPU (an app starting, a CPU-heavy moment) makes the laptop take power from the GPU: the driver
+				// then flags a thermal slowdown together with its power cap, at any GPU temperature (seen from 35 °C).
+				// Only call it heat when the GPU is actually warm; NVIDIA's own heat limit only reports the thermal
+				// slowdown on its own.
+				if (gpu == GpuLimit.Thermal && (reasons & NvmlNative.ClockReasons.SwPowerCap) != 0 &&
+				    (reasons & NvmlNative.ClockReasons.HwThermalSlowdown) == 0 && gpuTemp < this.GpuThermalLimit - 11.0)
+					gpu = GpuLimit.SharedWithCpu;
+
 				// NVIDIA's own temperature target on this laptop is 87 °C: sitting there means it's slowing down to
 				// stay there, whether or not the driver flags it.
 				if (gpu is GpuLimit.FullSpeed or GpuLimit.PowerLimit && gpuTemp >= this.GpuThermalLimit)
@@ -505,6 +519,7 @@ public sealed class ThrottleMonitor : IDisposable
 					gpuBusy++;
 					break;
 				case GpuLimit.PowerLimit:
+				case GpuLimit.SharedWithCpu:
 					gpuBusy++;
 					gpuPower++;
 					break;
@@ -669,6 +684,7 @@ public sealed class ThrottleMonitor : IDisposable
 			GpuLimit.PowerLimit => "at its power limit (normal at full load)",
 			GpuLimit.Thermal => "AT ITS HEAT LIMIT (slowing down)",
 			GpuLimit.HardwareSlowdown => "HARDWARE SLOWDOWN (overheating or power brake)",
+			GpuLimit.SharedWithCpu => "giving power to the CPU for a moment (they share it)",
 			_ => "unknown",
 		});
 

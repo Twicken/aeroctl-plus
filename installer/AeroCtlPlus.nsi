@@ -18,7 +18,7 @@ ${StrStr}
 ${UnStrStr}
 
 !define APPNAME "AeroCtl Plus"
-!define APPVERSION "1.8.1"
+!define APPVERSION "1.8.2"
 !define EXENAME "AeroCtlPlus.exe"
 !define TASKNAME "AeroCtl Plus"
 !define OLDTASK "AeroCtl"
@@ -37,7 +37,7 @@ BrandingText "${APPNAME} ${APPVERSION}"
 ShowInstDetails show
 ShowUninstDetails show
 
-VIProductVersion "1.8.1.0"
+VIProductVersion "1.8.2.0"
 VIAddVersionKey "ProductName" "${APPNAME}"
 VIAddVersionKey "FileDescription" "${APPNAME} setup"
 VIAddVersionKey "FileVersion" "${APPVERSION}"
